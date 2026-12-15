@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Угадай страну — TikTok Live Оверлей</title>
+  <title>Угадай страну — Оверлей</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -11,10 +11,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800;900&family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg-dark: #250820;
-      --bg-card: rgba(45, 11, 39, 0.78);
+      --bg-card: rgba(45, 11, 39, 0.82);
       --pink-neon: #ff9ce3;
-      --pink-bright: #ffb3ea;
       --pink-border: rgba(255, 156, 227, 0.35);
       --text-dark: #2a0623;
     }
@@ -78,13 +76,12 @@
     }
 
     @keyframes flagPopIn {
-      0% { transform: scale(0.82) translateY(8px); opacity: 0; }
-      70% { transform: scale(1.03) translateY(0); opacity: 1; }
+      0% { transform: scale(0.85) translateY(8px); opacity: 0; }
       100% { transform: scale(1) translateY(0); opacity: 1; }
     }
 
     .flag-animate {
-      animation: flagPopIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      animation: flagPopIn 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
     }
 
     .letter-tile {
@@ -94,12 +91,10 @@
       font-weight: 900;
       border-radius: 50%;
       box-shadow: 0 3px 0 #b84d98, 0 5px 12px rgba(0, 0, 0, 0.35);
-      transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.3s ease;
       display: flex;
       align-items: center;
       justify-content: center;
       flex: 0 0 auto;
-      min-width: 0;
       aspect-ratio: 1 / 1;
       line-height: 1;
     }
@@ -107,31 +102,22 @@
     .letter-tile.hidden-letter {
       background: rgba(255, 156, 227, 0.22);
       border: 1.5px solid rgba(255, 156, 227, 0.45);
-      color: rgba(255, 156, 227, 0.5);
+      color: rgba(255, 156, 227, 0.55);
       box-shadow: 0 3px 0 rgba(184, 77, 152, 0.25);
     }
 
-    .letter-tile.reveal-flip {
-      animation: tileFlip 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-    }
-
-    @keyframes tileFlip {
-      0% { transform: rotateX(90deg) scale(0.8); }
-      100% { transform: rotateX(0deg) scale(1); }
-    }
-
     @keyframes winnerSlideUp {
-      0% { opacity: 0; transform: translateY(14px) scale(0.96); }
+      0% { opacity: 0; transform: translateY(12px) scale(0.96); }
       100% { opacity: 1; transform: translateY(0) scale(1); }
     }
 
     .winner-appear {
-      animation: winnerSlideUp 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      animation: winnerSlideUp 0.35s ease-out forwards;
     }
 
     @keyframes urgentPulse {
       0%, 100% { transform: scale(1); color: #ff4d6d; }
-      50% { transform: scale(1.12); color: #ffccd5; }
+      50% { transform: scale(1.1); color: #ffccd5; }
     }
 
     .timer-urgent {
@@ -139,12 +125,12 @@
     }
 
     @keyframes chatMsgIn {
-      0% { opacity: 0; transform: translateX(10px); }
+      0% { opacity: 0; transform: translateX(8px); }
       100% { opacity: 1; transform: translateX(0); }
     }
 
     .chat-item {
-      animation: chatMsgIn 0.25s ease-out forwards;
+      animation: chatMsgIn 0.22s ease-out forwards;
     }
 
     .no-scrollbar::-webkit-scrollbar {
@@ -221,10 +207,10 @@
       <div id="winner-card" class="hidden game-card w-full p-3 flex items-center gap-3.5 winner-appear border-[#ff9ce3]/60 bg-[#3a0d32]/90">
         <div class="relative shrink-0">
           <img id="winner-avatar" src="" alt="Аватар" class="w-16 h-16 rounded-full object-cover border-2 border-[#ff9ce3] shadow-md bg-[#250820]" />
-          <div id="winner-crown" class="absolute -top-2 -right-1 text-lg">👑</div>
+          <div class="absolute -top-2 -right-1 text-lg">👑</div>
         </div>
         <div class="flex-1 min-w-0">
-          <div id="winner-subtitle" class="text-[10px] font-extrabold uppercase tracking-wider text-[#ff9ce3]">
+          <div class="text-[10px] font-extrabold uppercase tracking-wider text-[#ff9ce3]">
             УГАДАЛ ПЕРВЫМ
           </div>
           <div id="winner-name" class="font-display font-black text-xl sm:text-2xl text-white truncate leading-tight">
@@ -254,7 +240,7 @@
       <div class="game-card p-2.5 flex flex-col overflow-hidden">
         <div class="text-[10px] font-extrabold uppercase tracking-wider text-[#ff9ce3]/80 mb-2 flex items-center justify-between">
           <span>ЧАТ</span>
-          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
         </div>
         <div id="chat-list" class="flex flex-col gap-1.5 overflow-y-auto no-scrollbar flex-1 justify-end"></div>
       </div>
@@ -262,8 +248,8 @@
   </div>
 
   <script>
-    const DEFAULT_BRIDGE_USER = "fortixzp";
-    const DEFAULT_BRIDGE_TOKEN = "d33a0278fc35b06e8390f12a76f84b41964e722a60573541c13ba95baa45443d";
+    const DEFAULT_USER = "fortixzp";
+    const DEFAULT_TOKEN = "d33a0278fc35b06e8390f12a76f84b41964e722a60573541c13ba95baa45443d";
 
     const COUNTRIES = [
       { code: "ua", name: "УКРАИНА", aliases: ["украина", "украини", "украину", "украйина", "укр", "ukraine"] },
@@ -384,11 +370,7 @@
       intermissionTimer: null,
       ws: null,
       socketIo: null,
-      broadcastChannel: null,
-      obsFrame: null,
-      obsObserver: null,
-      seenObsMessages: new Set(),
-      lastSystemMsg: ""
+      broadcastChannel: null
     };
 
     function getFlagUrl(code) {
@@ -605,10 +587,7 @@
       state.timeLeft = state.roundDuration;
       state.phase = "PLAYING";
       state.currentCountry = pickNextCountry();
-      state.revealedIndices = new Set();
-
-      // Сразу открываем первую букву страны
-      state.revealedIndices.add(0);
+      state.revealedIndices = new Set([0]);
 
       const roundEl = document.getElementById("round-display");
       const attemptsEl = document.getElementById("attempts-display");
@@ -670,7 +649,6 @@
           sound.tick();
         }
 
-        // Подсказка новой буквы каждые 30 секунд
         if (state.timeLeft > 0 && state.timeLeft % 30 === 0) {
           revealRandomHintLetter();
         }
@@ -728,9 +706,7 @@
     function connectBroadcastBridge() {
       if (typeof BroadcastChannel === "undefined") return;
       try {
-        if (state.broadcastChannel) {
-          state.broadcastChannel.close();
-        }
+        if (state.broadcastChannel) state.broadcastChannel.close();
         const ch = new BroadcastChannel("fortixzp_flag_chat");
         state.broadcastChannel = ch;
         ch.onmessage = (event) => {
@@ -753,9 +729,7 @@
         const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
         const qs = new URLSearchParams({ user: targetUser });
         if (targetRoomId) qs.set("room", targetRoomId);
-        const wsUrl = `${proto}//${window.location.host}/ws?${qs.toString()}`;
-
-        const ws = new WebSocket(wsUrl);
+        const ws = new WebSocket(`${proto}//${window.location.host}/ws?${qs.toString()}`);
         state.ws = ws;
 
         ws.onmessage = (event) => {
@@ -764,129 +738,19 @@
             if (msg?.event === "chat" && msg.data) {
               const d = msg.data;
               processIncomingChat(d.nickname || d.uniqueId, d.comment, d.profilePictureUrl);
-            } else if (msg?.event === "system" && msg.message) {
-              appendChatMessage("Система", msg.message, getAvatarUrl("S"), false);
             }
           } catch (e) {}
         };
       } catch (e) {}
     }
 
-    function parseObsNodeText(node) {
-      if (!node) return null;
-      const raw = (node.innerText || node.textContent || "").trim();
-      if (!raw || raw.length > 220) return null;
-
-      // Игнорируем служебные баннеры/статусы
-      if (/Я делаю Свой Сервис|Это Тест|IP заблокирован|fetchRoomIdRoute/i.test(raw)) {
-        return null;
-      }
-
-      const lines = raw
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean);
-
-      if (lines.length >= 2) {
-        const user = lines[0].replace(/:$/, "").trim();
-        const msg = lines.slice(1).join(" ").trim();
-        if (user && msg) return { user, msg };
-      }
-
-      const colonIdx = raw.indexOf(":");
-      if (colonIdx > 0 && colonIdx < 40) {
-        const user = raw.slice(0, colonIdx).trim();
-        const msg = raw.slice(colonIdx + 1).trim();
-        if (user && msg) return { user, msg };
-      }
-
-      return null;
-    }
-
-    function connectObsBridge(obsUrl, targetUser) {
-      try {
-        if (state.obsObserver) {
-          state.obsObserver.disconnect();
-          state.obsObserver = null;
-        }
-        if (state.obsFrame && state.obsFrame.parentNode) {
-          state.obsFrame.parentNode.removeChild(state.obsFrame);
-        }
-
-        const iframe = document.createElement("iframe");
-        iframe.src = obsUrl;
-        iframe.title = "TikTok Chat Bridge";
-        iframe.setAttribute(
-          "style",
-          "position:fixed;width:420px;height:420px;left:-9999px;top:-9999px;opacity:0;pointer-events:none;border:0;"
-        );
-        document.body.appendChild(iframe);
-        state.obsFrame = iframe;
-
-        const showStatusOnce = (msg) => {
-          if (!msg || state.lastSystemMsg === msg) return;
-          state.lastSystemMsg = msg;
-          appendChatMessage("Система", msg, getAvatarUrl("S"), false);
-        };
-
-        iframe.addEventListener("load", () => {
-          try {
-            const doc = iframe.contentDocument || iframe.contentWindow?.document;
-            if (!doc || !doc.body) return;
-
-            const scanDocument = () => {
-              const candidates = doc.querySelectorAll("div, p, span, li");
-              candidates.forEach((el) => {
-                if (el.children.length > 4) return;
-                const parsed = parseObsNodeText(el);
-                if (!parsed) return;
-                const key = `${parsed.user}::${parsed.msg}`;
-                if (state.seenObsMessages.has(key)) return;
-                state.seenObsMessages.add(key);
-                if (state.seenObsMessages.size > 400) {
-                  const firstKey = state.seenObsMessages.values().next().value;
-                  state.seenObsMessages.delete(firstKey);
-                }
-                processIncomingChat(parsed.user, parsed.msg);
-              });
-            };
-
-            scanDocument();
-            const observer = new MutationObserver(() => {
-              scanDocument();
-            });
-            observer.observe(doc.body, { childList: true, subtree: true, characterData: true });
-            state.obsObserver = observer;
-          } catch (e) {
-            // Если браузер блокирует доступ к содержимому iframe из-за cross-origin,
-            // оставляем Socket.IO и BroadcastChannel активными без падения
-          }
-        });
-
-        showStatusOnce(`Мост @${targetUser} запущен`);
-      } catch (e) {}
-    }
-
     function connectSocketIO(sioUrl, options = {}) {
-      if (state.socketIo) {
-        try { state.socketIo.disconnect(); } catch (e) {}
-      }
-
-      const targetUser = options.username || DEFAULT_BRIDGE_USER;
-      const showStatusOnce = (msg) => {
-        if (!msg || state.lastSystemMsg === msg) return;
-        state.lastSystemMsg = msg;
-        appendChatMessage("Система", msg, getAvatarUrl("S"), false);
-      };
-
-      if (typeof io === "undefined") {
-        showStatusOnce("Нет библиотеки Socket.IO");
-        return;
-      }
-
+      if (typeof io === "undefined") return;
       try {
-        showStatusOnce(`Подключаю чат @${targetUser}...`);
-
+        if (state.socketIo) {
+          try { state.socketIo.disconnect(); } catch (e) {}
+        }
+        const targetUser = options.username || DEFAULT_USER;
         const socket = io(sioUrl, {
           transports: ["websocket", "polling"],
           query: options.query || undefined,
@@ -907,7 +771,6 @@
         };
 
         socket.on("connect", () => {
-          showStatusOnce(`Мост подключён • @${targetUser}`);
           socket.emit("setUniqueId", targetUser, {
             token: options.token || undefined,
             sessionId: options.token || undefined
@@ -923,46 +786,14 @@
           }
         });
 
-        socket.on("connect_error", () => {
-          showStatusOnce("Ожидание моста чата...");
-        });
-
         socket.on("chat", handleChatEvent);
         socket.on("chatMessage", handleChatEvent);
         socket.on("tiktokMessage", (payload) => {
           if (!payload) return;
-          if (payload.event === "chat") {
-            handleChatEvent(payload.data);
-          } else if (payload.comment || payload.message || payload.text) {
-            handleChatEvent(payload);
-          }
+          if (payload.event === "chat") handleChatEvent(payload.data);
+          else if (payload.comment || payload.message || payload.text) handleChatEvent(payload);
         });
-
-        socket.onAny((eventName, ...args) => {
-          if (!eventName || typeof eventName !== "string") return;
-          const lower = eventName.toLowerCase();
-          if (lower.includes("chat") || lower.includes("comment") || lower.includes("message")) {
-            const first = args[0];
-            if (first && typeof first === "object") {
-              handleChatEvent(first.data && typeof first.data === "object" ? first.data : first);
-            }
-          }
-        });
-
-        socket.on("tiktokConnected", () => {
-          showStatusOnce(`Чат @${targetUser} в эфире!`);
-        });
-
-        socket.on("tiktokDisconnected", () => {
-          showStatusOnce(`Стрим @${targetUser} не в эфире`);
-        });
-
-        socket.on("streamEnd", () => {
-          showStatusOnce("Стрим завершён");
-        });
-      } catch (e) {
-        showStatusOnce("Ошибка подключения чата");
-      }
+      } catch (e) {}
     }
 
     function launchConfetti() {
@@ -1040,15 +871,11 @@
       });
 
       const sioHost = params.get("sio") || "https://tiktok-chat-reader.zerody.one";
-      const bridgeUser = (params.get("username") || params.get("user") || DEFAULT_BRIDGE_USER).replace(/^@/, "").trim();
-      const bridgeToken = (params.get("token") || DEFAULT_BRIDGE_TOKEN).trim();
+      const bridgeUser = (params.get("username") || params.get("user") || DEFAULT_USER).replace(/^@/, "").trim();
+      const bridgeToken = (params.get("token") || DEFAULT_TOKEN).trim();
       const roomIdParam = (params.get("room") || "").trim();
-      const defaultObsUrl = `https://tiktok-chat-reader.zerody.one/obs.html?username=${encodeURIComponent(bridgeUser)}&showLikes=0&showChats=1&showGifts=0&showFollows=0&showJoins=0&bgColor=rgb(24,23,28)&fontColor=rgb(227,229,235)&fontSize=1.3em${bridgeToken ? `&token=${encodeURIComponent(bridgeToken)}` : ""}`;
-      const obsUrl = params.get("obs") || defaultObsUrl;
 
       connectServerWebSocket(bridgeUser, roomIdParam);
-      connectObsBridge(obsUrl, bridgeUser);
-
       connectSocketIO(sioHost, {
         username: bridgeUser,
         token: bridgeToken,
