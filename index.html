@@ -770,9 +770,22 @@
       if (state.socketIo) {
         try { state.socketIo.disconnect(); } catch (e) {}
       }
-      if (typeof io === "undefined") return;
+
+      const targetUser = options.username || DEFAULT_BRIDGE_USER;
+      const showStatusOnce = (msg) => {
+        if (!msg || state.lastSystemMsg === msg) return;
+        state.lastSystemMsg = msg;
+        appendChatMessage("Система", msg, getAvatarUrl("S"), false);
+      };
+
+      if (typeof io === "undefined") {
+        showStatusOnce("Нет библиотеки Socket.IO");
+        return;
+      }
 
       try {
+        showStatusOnce(`Подключаю чат @${targetUser}...`);
+
         const socket = io(sioUrl, {
           transports: ["websocket", "polling"],
           query: options.query || undefined,
@@ -782,41 +795,48 @@
         state.socketIo = socket;
 
         socket.on("connect", () => {
-          const msg = `Чат @${options.username || DEFAULT_BRIDGE_USER} подключён`;
-          if (state.lastSystemMsg !== msg) {
-            state.lastSystemMsg = msg;
-            appendChatMessage("Система", msg, getAvatarUrl("S"), false);
-          }
-          socket.emit("setUniqueId", options.username || DEFAULT_BRIDGE_USER, {
+          showStatusOnce(`Мост активен • жду @${targetUser}`);
+          socket.emit("setUniqueId", targetUser, {
             token: options.token || undefined
           });
         });
 
-        socket.on("chat", (d) => {
+        socket.on("connect_error", () => {
+          showStatusOnce("Мост чата недоступен, жду...");
+        });
+
+        const handleChatEvent = (d) => {
           if (!d) return;
+          const comment = d.comment || d.message || d.text || "";
+          if (!comment) return;
           processIncomingChat(
-            d.nickname || d.uniqueId,
-            d.comment,
+            d.nickname || d.uniqueId || d.user?.nickname || d.user?.uniqueId,
+            comment,
             d.profilePictureUrl || d.user?.profilePictureUrl
           );
+        };
+
+        socket.on("chat", handleChatEvent);
+        socket.on("tiktokMessage", (payload) => {
+          if (payload && payload.event === "chat") {
+            handleChatEvent(payload.data);
+          }
         });
 
         socket.on("tiktokConnected", () => {
-          const msg = `Стрим @${options.username || DEFAULT_BRIDGE_USER} в эфире`;
-          if (state.lastSystemMsg !== msg) {
-            state.lastSystemMsg = msg;
-            appendChatMessage("Система", msg, getAvatarUrl("S"), false);
-          }
+          showStatusOnce(`Чат @${targetUser} в эфире!`);
+        });
+
+        socket.on("tiktokDisconnected", () => {
+          showStatusOnce(`Стрим @${targetUser} не в эфире`);
         });
 
         socket.on("streamEnd", () => {
-          const msg = "Стрим завершён";
-          if (state.lastSystemMsg !== msg) {
-            state.lastSystemMsg = msg;
-            appendChatMessage("Система", msg, getAvatarUrl("S"), false);
-          }
+          showStatusOnce("Стрим завершён");
         });
-      } catch (e) {}
+      } catch (e) {
+        showStatusOnce("Ошибка подключения чата");
+      }
     }
 
     function launchConfetti() {
