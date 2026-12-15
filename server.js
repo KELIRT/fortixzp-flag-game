@@ -73,6 +73,11 @@ function recordError(source, err) {
 process.on("uncaughtException", (err) => {
   recordError("uncaughtException", err);
 });
+
+process.on("unhandledRejection", (err) => {
+  recordError("unhandledRejection", err);
+});
+
 function broadcastSseEvent(eventName, dataObj, eventId = null) {
   const idPart = eventId !== null && eventId !== undefined ? `id: ${eventId}\n` : "";
   const payload = `${idPart}event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`;
@@ -88,7 +93,6 @@ function broadcastSseEvent(eventName, dataObj, eventId = null) {
   }
 }
 
-// Регистрируем API-маршруты до catch-all SPA fallback, чтобы запросы /api/* не возвращали index.html
 function pushRecentChat(userKey, data) {
   diagnostics.totalChatEventsReceived += 1;
   diagnostics.lastChatReceivedAt = Date.now();
@@ -125,7 +129,6 @@ function pushRecentChat(userKey, data) {
   return entry;
 }
 
-// Подробный отчёт о состоянии подключения и возможные причины отсутствия чата
 function buildDiagnosticsReport() {
   const rooms = {};
   const issues = [];
@@ -198,7 +201,6 @@ async function getTikTokModule() {
         if (!ConnectorClass) {
           throw new Error("Не удалось найти класс подключения в tiktok-live-connector");
         }
-        // Отключаем резервный запрос в Euler Stream (требует Business-тариф и возвращает 401 без него)
         if (mod.RoomIdRouteConfig) {
           mod.RoomIdRouteConfig.skipFetchRoomIdFromEulerRoute = true;
         } else if (mod.default?.RoomIdRouteConfig) {
@@ -214,7 +216,6 @@ async function getTikTokModule() {
   return tiktokModulePromise;
 }
 
-// Автоматический поиск активного Room ID по нику пользователя
 async function resolveRoomIdByUsername(username) {
   const cleanUser = String(username || "").replace(/^@/, "").trim();
   if (!cleanUser) return "";
@@ -264,7 +265,6 @@ async function refreshRoomIdAutomatically(username = DEFAULT_USERNAME) {
   const cleanUser = String(username || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
   if (!cleanUser) return runtimeDefaultRoomId || DEFAULT_ROOM_ID;
 
-  // Проверяем, есть ли уже активное или подключающееся соединение для этого аккаунта
   for (const [key, room] of activeRooms.entries()) {
     if (key === cleanUser || key.startsWith(`${cleanUser}:`)) {
       if (room.connected || room.isConnecting) {
@@ -276,14 +276,9 @@ async function refreshRoomIdAutomatically(username = DEFAULT_USERNAME) {
   const foundRoomId = await resolveRoomIdByUsername(cleanUser);
 
   if (foundRoomId) {
-    const prevRoomId = runtimeDefaultRoomId;
     runtimeDefaultRoomId = foundRoomId;
     gameState.roomId = foundRoomId;
     gameState.updatedAt = Date.now();
-
-    if (prevRoomId && prevRoomId !== foundRoomId) {
-      console.log(`🔁 Обнаружен новый Room ID для @${cleanUser}: ${foundRoomId} (был ${prevRoomId})`);
-    }
     ensureTikTokListener(cleanUser, foundRoomId);
     return foundRoomId;
   }
@@ -295,7 +290,6 @@ async function refreshRoomIdAutomatically(username = DEFAULT_USERNAME) {
   return fallbackRoomId;
 }
 
-// Автоматическая попытка восстановления подключения при зависании или ошибке
 async function attemptAutoHeal(reason = "diagnostic-check") {
   diagnostics.autoHealAttempts += 1;
   const cleanUser = DEFAULT_USERNAME.toLowerCase();
@@ -323,7 +317,6 @@ function ensureTikTokListener(username, presetRoomId = "") {
   const cleanUser = String(username || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
   if (!cleanUser) return;
 
-  // Единый ключ по пользователю исключает параллельные соединения для одного аккаунта
   const roomKey = cleanUser;
   const existing = activeRooms.get(roomKey);
   if (existing && (existing.connected || existing.isConnecting || existing.retryTimer)) {
@@ -436,7 +429,6 @@ function ensureTikTokListener(username, presetRoomId = "") {
           roomState.lastError = errMsg;
           recordError("tiktok.error", err);
 
-          // Если TikTok временно отвечает DEVICE_BLOCKED, ускоряем повторную попытку после короткой паузы
           if (errMsg.includes("DEVICE_BLOCKED")) {
             roomState.isConnecting = false;
             scheduleRetry(15000);
@@ -462,7 +454,6 @@ function ensureTikTokListener(username, presetRoomId = "") {
             roomState.lastError = err?.message || String(err || "Не удалось подключиться");
             recordError("tiktok.connect", err);
 
-            // Учитываем retryAfter при Rate Limited, чтобы не бить по лимиту каждую секунду
             const errStr = JSON.stringify(err || {});
             const retryMatch = errStr.match(/"retryAfter"\s*:\s*(\d+)/);
             const suggestedWait = retryMatch ? Number(retryMatch[1]) + 5000 : 45000;
@@ -481,7 +472,6 @@ function ensureTikTokListener(username, presetRoomId = "") {
   connect();
 }
 
-// Поток событий Server-Sent Events (SSE) с поддержкой Last-Event-ID и heartbeat
 app.get("/api/events", (req, res) => {
   res.writeHead(200, {
     "Content-Type": "text/event-stream; charset=utf-8",
@@ -504,7 +494,6 @@ app.get("/api/events", (req, res) => {
 
   res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, transport: "sse", latestMessageId: nextMessageId - 1 })}\n\n`);
 
-  // Восстанавливаем пропущенные события начиная с resumeAfterId
   const missed = chatMessageQueue.filter((m) => {
     if (resumeAfterId && m.id <= resumeAfterId) return false;
     if (userFilter && m.user && m.user !== userFilter) return false;
@@ -531,7 +520,6 @@ app.get("/api/events", (req, res) => {
   });
 });
 
-// История сообщений чата (для синхронизации при восстановлении соединения)
 app.get("/api/chat/history", (req, res) => {
   const after = parseInt(req.query.after || req.query.since || "0", 10) || 0;
   const userFilter = (req.query.user || req.query.username || "")
@@ -559,7 +547,6 @@ app.get("/api/chat/history", (req, res) => {
   });
 });
 
-// Проверка ответа игрока с защитой от повторного начисления очков по messageId
 app.post("/api/game/guess", (req, res) => {
   const body = req.body || {};
   const messageId = String(body.messageId || "").trim();
@@ -598,7 +585,6 @@ app.post("/api/game/guess", (req, res) => {
   });
 });
 
-// Переход к следующему раунду по запросу панели управления
 app.post("/api/game/next", (req, res) => {
   const body = req.body || {};
   const nextRound = Number(body.round) || Number(gameState.round || 1) + 1;
@@ -611,7 +597,6 @@ app.post("/api/game/next", (req, res) => {
   return res.status(200).json({ ok: true, game: gameState });
 });
 
-// Полный сброс игры и статистики раунда по запросу панели управления
 app.post("/api/game/reset", (req, res) => {
   gameState.round = 1;
   gameState.phase = "PLAYING";
@@ -624,7 +609,6 @@ app.post("/api/game/reset", (req, res) => {
   return res.status(200).json({ ok: true, game: gameState });
 });
 
-// Статус подключения сервера и активного TikTok LIVE потока
 app.get("/api/status", (req, res) => {
   const requestedUser = (req.query.user || req.query.username || gameState.username || DEFAULT_USERNAME)
     .replace(/^@/, "")
@@ -664,7 +648,6 @@ app.get("/api/status", (req, res) => {
   });
 });
 
-// Текущая страна и состояние игры (чтение и синхронизация с оверлеем)
 app.get("/api/game", (req, res) => {
   res.status(200).json({
     ok: true,
@@ -698,7 +681,6 @@ app.post("/api/game", (req, res) => {
   });
 });
 
-// Подключение TikTok-аккаунта с автоматическим поиском Room ID
 app.post("/api/connect", async (req, res) => {
   const body = req.body || {};
   const rawUser = String(body.username || body.user || gameState.username || DEFAULT_USERNAME)
@@ -750,7 +732,6 @@ app.post("/api/connect", async (req, res) => {
   }
 });
 
-// Эндпоинт для внешнего моста / тестирования чата
 app.post("/api/chat", (req, res) => {
   const body = req.body || {};
   const targetUser = (body.username || body.user || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
@@ -772,7 +753,6 @@ app.post("/api/chat", (req, res) => {
   return res.status(200).json({ ok: true, id: queued.id, message: queued });
 });
 
-// Диагностический эндпоинт для проверки доставки сообщения через SSE в оверлей
 app.post("/api/debug/push", (req, res) => {
   if (DEBUG_TOKEN) {
     const headerToken = String(req.headers["x-debug-token"] || "").trim();
