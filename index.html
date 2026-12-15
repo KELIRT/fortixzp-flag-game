@@ -383,6 +383,7 @@
       mainTimer: null,
       intermissionTimer: null,
       socketIo: null,
+      broadcastChannel: null,
       lastSystemMsg: ""
     };
 
@@ -766,6 +767,23 @@
       });
     }
 
+    function connectBroadcastBridge() {
+      if (typeof BroadcastChannel === "undefined") return;
+      try {
+        if (state.broadcastChannel) {
+          state.broadcastChannel.close();
+        }
+        const ch = new BroadcastChannel("fortixzp_flag_chat");
+        state.broadcastChannel = ch;
+        ch.onmessage = (event) => {
+          const payload = event.data;
+          if (payload && payload.type === "tiktok-chat" && payload.comment) {
+            processIncomingChat(payload.nickname || payload.uniqueId, payload.comment, payload.avatar);
+          }
+        };
+      } catch (e) {}
+    }
+
     function connectSocketIO(sioUrl, options = {}) {
       if (state.socketIo) {
         try { state.socketIo.disconnect(); } catch (e) {}
@@ -895,6 +913,7 @@
 
       renderLeaderboard();
       startNewRound();
+      connectBroadcastBridge();
 
       document.addEventListener("pointerdown", () => sound.init(), { once: true });
 
