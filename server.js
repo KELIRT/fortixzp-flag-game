@@ -258,6 +258,17 @@ async function resolveRoomIdByUsername(username) {
 
 async function refreshRoomIdAutomatically(username = DEFAULT_USERNAME) {
   const cleanUser = String(username || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
+  if (!cleanUser) return runtimeDefaultRoomId || DEFAULT_ROOM_ID;
+
+  // Проверяем, есть ли уже активное или подключающееся соединение для этого аккаунта
+  for (const [key, room] of activeRooms.entries()) {
+    if (key === cleanUser || key.startsWith(`${cleanUser}:`)) {
+      if (room.connected || room.isConnecting) {
+        return room.currentRoomId || runtimeDefaultRoomId || DEFAULT_ROOM_ID;
+      }
+    }
+  }
+
   const foundRoomId = await resolveRoomIdByUsername(cleanUser);
 
   if (foundRoomId) {
@@ -266,29 +277,15 @@ async function refreshRoomIdAutomatically(username = DEFAULT_USERNAME) {
     gameState.roomId = foundRoomId;
     gameState.updatedAt = Date.now();
 
-    const targetKey = `${cleanUser}:${foundRoomId}`;
-    const currentActive = activeRooms.get(targetKey);
-
-    if (!currentActive || !currentActive.connected) {
-      if (prevRoomId && prevRoomId !== foundRoomId) {
-        const oldKey = `${cleanUser}:${prevRoomId}`;
-        const oldRoom = activeRooms.get(oldKey);
-        if (oldRoom) {
-          clearTimeout(oldRoom.retryTimer);
-          try { oldRoom.connection?.disconnect(); } catch (e) {}
-          activeRooms.delete(oldKey);
-        }
-        console.log(`🔁 Обнаружен новый Room ID для @${cleanUser}: ${foundRoomId} (был ${prevRoomId})`);
-      }
-      ensureTikTokListener(cleanUser, foundRoomId);
+    if (prevRoomId && prevRoomId !== foundRoomId) {
+      console.log(`🔁 Обнаружен новый Room ID для @${cleanUser}: ${foundRoomId} (был ${prevRoomId})`);
     }
+    ensureTikTokListener(cleanUser, foundRoomId);
     return foundRoomId;
   }
 
   const fallbackRoomId = runtimeDefaultRoomId || DEFAULT_ROOM_ID;
-  const fallbackKey = fallbackRoomId ? `${cleanUser}:${fallbackRoomId}` : cleanUser;
-  const existing = activeRooms.get(fallbackKey);
-  if (fallbackRoomId && (!existing || !existing.connected)) {
+  if (fallbackRoomId) {
     ensureTikTokListener(cleanUser, fallbackRoomId);
   }
   return fallbackRoomId;
@@ -298,21 +295,19 @@ async function refreshRoomIdAutomatically(username = DEFAULT_USERNAME) {
 async function attemptAutoHeal(reason = "diagnostic-check") {
   diagnostics.autoHealAttempts += 1;
   const cleanUser = DEFAULT_USERNAME.toLowerCase();
-  const existingKey = runtimeDefaultRoomId ? `${cleanUser}:${runtimeDefaultRoomId}` : cleanUser;
-  const existing = activeRooms.get(existingKey) || activeRooms.get(cleanUser);
-  const hasRoomId = Boolean(existing?.currentRoomId || runtimeDefaultRoomId || DEFAULT_ROOM_ID);
 
-  if (!existing || !existing.connected || !hasRoomId) {
-    for (const [key, room] of activeRooms.entries()) {
-      if (key === cleanUser || key.startsWith(`${cleanUser}:`)) {
-        clearTimeout(room.retryTimer);
-        try { room.connection?.disconnect(); } catch (e) {}
-        activeRooms.delete(key);
-      }
+  for (const [, room] of activeRooms.entries()) {
+    if (room.connected || room.isConnecting) {
+      return {
+        healedAt: Date.now(),
+        reason,
+        skippedBecauseActive: true,
+        autoHealAttempts: diagnostics.autoHealAttempts
+      };
     }
-    await refreshRoomIdAutomatically(cleanUser);
-    ensureTikTokListener(cleanUser, runtimeDefaultRoomId || DEFAULT_ROOM_ID);
   }
+
+  await refreshRoomIdAutomatically(cleanUser);
   return {
     healedAt: Date.now(),
     reason,
@@ -324,8 +319,13 @@ function ensureTikTokListener(username, presetRoomId = "") {
   const cleanUser = String(username || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
   if (!cleanUser) return;
 
-  const roomKey = presetRoomId ? `${cleanUser}:${presetRoomId}` : cleanUser;
-  if (activeRooms.has(roomKey)) {
+  // Единый ключ по пользователю исключает параллельные соединения для одного аккаунта
+  const roomKey = cleanUser;
+  const existing = activeRooms.get(roomKey);
+  if (existing && (existing.connected || existing.isConnecting || existing.retryTimer)) {
+    if (presetRoomId && !existing.currentRoomId) {
+      existing.currentRoomId = presetRoomId;
+    }
     return;
   }
 
@@ -333,30 +333,44 @@ function ensureTikTokListener(username, presetRoomId = "") {
     connection: null,
     retryTimer: null,
     connected: false,
-    currentRoomId: presetRoomId,
+    isConnecting: false,
+    currentRoomId: presetRoomId || runtimeDefaultRoomId || DEFAULT_ROOM_ID || "",
     lastError: "Ожидание подключения...",
     connectAttempts: 0,
     lastConnectedAt: null
   };
   activeRooms.set(roomKey, roomState);
 
+  const scheduleRetry = (delayMs) => {
+    clearTimeout(roomState.retryTimer);
+    const safeDelay = Math.max(15000, Number(delayMs) || 30000);
+    roomState.retryTimer = setTimeout(connect, safeDelay);
+  };
+
   const connect = async () => {
+    if (roomState.isConnecting || roomState.connected) {
+      return;
+    }
+    roomState.isConnecting = true;
     roomState.connectAttempts += 1;
-    let targetRoomId = presetRoomId || runtimeDefaultRoomId || DEFAULT_ROOM_ID;
+
+    let targetRoomId = roomState.currentRoomId || presetRoomId || runtimeDefaultRoomId || DEFAULT_ROOM_ID;
     if (!targetRoomId) {
       targetRoomId = await resolveRoomIdByUsername(cleanUser);
     }
 
     if (!targetRoomId) {
+      roomState.isConnecting = false;
       roomState.connected = false;
       roomState.lastError = `Не удалось получить Room ID по @${cleanUser} с сервера`;
       recordError("resolveRoomId", roomState.lastError);
-      roomState.retryTimer = setTimeout(connect, 20000);
+      scheduleRetry(45000);
       return;
     }
 
     roomState.currentRoomId = targetRoomId;
     console.log(`🔄 Подключаемся к прямому эфиру @${cleanUser} (Room ID: ${targetRoomId})...`);
+
     getTikTokModule()
       .then(({ ConnectorClass, WebcastEvent, ControlEvent }) => {
         const options = {
@@ -375,7 +389,6 @@ function ensureTikTokListener(username, presetRoomId = "") {
           options.apiKey = DEFAULT_API_KEY;
         }
 
-        // Отключаем предыдущий экземпляр перед созданием нового
         if (roomState.connection) {
           try { roomState.connection.disconnect(); } catch (e) {}
           roomState.connection = null;
@@ -400,17 +413,17 @@ function ensureTikTokListener(username, presetRoomId = "") {
         });
 
         connection.on(ControlEvent.DISCONNECTED, () => {
+          roomState.isConnecting = false;
           roomState.connected = false;
           roomState.lastError = "Соединение с TikTok LIVE разорвано, переподключаемся...";
-          clearTimeout(roomState.retryTimer);
-          roomState.retryTimer = setTimeout(connect, 5000);
+          scheduleRetry(20000);
         });
 
         connection.on(ControlEvent.STREAM_END, () => {
+          roomState.isConnecting = false;
           roomState.connected = false;
           roomState.lastError = "Трансляция завершена, ожидаем новый эфир...";
-          clearTimeout(roomState.retryTimer);
-          roomState.retryTimer = setTimeout(connect, 15000);
+          scheduleRetry(45000);
         });
 
         connection.on(ControlEvent.ERROR, (err) => {
@@ -422,6 +435,7 @@ function ensureTikTokListener(username, presetRoomId = "") {
         connection
           .connect(targetRoomId)
           .then((state) => {
+            roomState.isConnecting = false;
             roomState.connected = true;
             roomState.lastError = null;
             roomState.lastConnectedAt = Date.now();
@@ -432,19 +446,24 @@ function ensureTikTokListener(username, presetRoomId = "") {
             console.log(`✅ Подключено к TikTok LIVE @${cleanUser} (roomId: ${roomState.currentRoomId})`);
           })
           .catch((err) => {
+            roomState.isConnecting = false;
             roomState.connected = false;
             roomState.lastError = err?.message || String(err || "Не удалось подключиться");
             recordError("tiktok.connect", err);
-            clearTimeout(roomState.retryTimer);
-            roomState.retryTimer = setTimeout(connect, 20000);
+
+            // Учитываем retryAfter при Rate Limited, чтобы не бить по лимиту каждую секунду
+            const errStr = JSON.stringify(err || {});
+            const retryMatch = errStr.match(/"retryAfter"\s*:\s*(\d+)/);
+            const suggestedWait = retryMatch ? Number(retryMatch[1]) + 5000 : 45000;
+            scheduleRetry(suggestedWait);
           });
       })
       .catch((err) => {
+        roomState.isConnecting = false;
         roomState.connected = false;
         roomState.lastError = err?.message || String(err || "Ошибка загрузки коннектора");
         recordError("tiktok.module", err);
-        clearTimeout(roomState.retryTimer);
-        roomState.retryTimer = setTimeout(connect, 20000);
+        scheduleRetry(45000);
       });
   };
 
@@ -658,12 +677,20 @@ app.post("/api/connect", async (req, res) => {
     gameState.username = rawUser;
     gameState.updatedAt = Date.now();
 
-    for (const [key, room] of activeRooms.entries()) {
-      if (key === rawUser || key.startsWith(`${rawUser}:`)) {
-        clearTimeout(room.retryTimer);
-        try { room.connection?.disconnect(); } catch (e) {}
-        activeRooms.delete(key);
-      }
+    const existing = activeRooms.get(rawUser);
+    if (existing && (existing.connected || existing.isConnecting)) {
+      return res.status(200).json({
+        ok: true,
+        username: rawUser,
+        roomId: existing.currentRoomId || runtimeDefaultRoomId || "",
+        status: existing.connected ? "connected" : "connecting"
+      });
+    }
+
+    if (existing) {
+      clearTimeout(existing.retryTimer);
+      try { existing.connection?.disconnect(); } catch (e) {}
+      activeRooms.delete(rawUser);
     }
 
     const resolvedRoomId = await resolveRoomIdByUsername(rawUser);
@@ -745,7 +772,7 @@ app.get("/api/diagnostics", async (req, res) => {
 
 app.get("/health", (req, res) => {
   const now = Date.now();
-  if (now - lastRoomCheckTs > 25000) {
+  if (now - lastRoomCheckTs > 60000) {
     lastRoomCheckTs = now;
     refreshRoomIdAutomatically(DEFAULT_USERNAME).catch((err) => recordError("health-refresh", err));
   }
@@ -771,10 +798,9 @@ app.get("*", (req, res) => {
 server.listen(PORT, () => {
   console.log(`🚀 Сервер запущен на порту ${PORT} (SSE поток /api/events, аккаунт: @${DEFAULT_USERNAME})`);
   ensureTikTokListener(DEFAULT_USERNAME, runtimeDefaultRoomId);
-  refreshRoomIdAutomatically(DEFAULT_USERNAME).catch((err) => recordError("startup-refresh", err));
 
   setInterval(() => {
     lastRoomCheckTs = Date.now();
     refreshRoomIdAutomatically(DEFAULT_USERNAME).catch((err) => recordError("interval-refresh", err));
-  }, 20000);
+  }, 60000);
 });
