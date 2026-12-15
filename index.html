@@ -62,6 +62,12 @@
       display: block;
     }
 
+    .flag-frame svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
     .letter-tile {
       width: 34px;
       height: 40px;
@@ -136,7 +142,6 @@
           id="flag-image"
           src="https://flagcdn.com/w320/pl.png"
           alt="Флаг страны"
-          onerror="this.onerror=null;this.src='https://placehold.co/320x200/2e0b29/fbcfe8?text=FLAG';"
         />
       </div>
 
@@ -258,6 +263,108 @@
       return pool[Math.floor(Math.random() * pool.length)] || COUNTRIES[0];
     }
 
+    // Встроенный генератор векторных SVG-флагов, чтобы флаги всегда отображались даже без доступа к внешнему CDN
+    function renderFallbackSvgFlag(code, countryName) {
+      const c = String(code || "").toLowerCase();
+      const palettes = {
+        pl: { type: "h2", top: "#ffffff", bottom: "#dc143c" },
+        ua: { type: "h2", top: "#0057b7", bottom: "#ffd700" },
+        de: { type: "h3", stripes: ["#111111", "#dd0000", "#ffce00"] },
+        fr: { type: "v3", stripes: ["#0055a4", "#ffffff", "#ef4135"] },
+        it: { type: "v3", stripes: ["#009246", "#ffffff", "#ce2b37"] },
+        es: { type: "h3", stripes: ["#aa151b", "#f1bf00", "#aa151b"] },
+        gb: { type: "gb" },
+        jp: { type: "jp" },
+        br: { type: "br" },
+        ca: { type: "v3", stripes: ["#d80621", "#ffffff", "#d80621"] },
+        kr: { type: "kr" },
+        tr: { type: "tr" },
+        se: { type: "nordic", bg: "#006aa7", cross: "#fecc00" },
+        no: { type: "nordic", bg: "#ba0c2f", cross: "#00205b" },
+        fi: { type: "nordic", bg: "#ffffff", cross: "#003580" },
+        mx: { type: "v3", stripes: ["#006847", "#ffffff", "#ce1126"] },
+        ar: { type: "h3", stripes: ["#74acdf", "#ffffff", "#74acdf"] },
+        eg: { type: "h3", stripes: ["#ce1126", "#ffffff", "#000000"] }
+      };
+
+      const spec = palettes[c] || { type: "h2", top: "#f472b6", bottom: "#831843" };
+      let bodySvg = "";
+
+      if (spec.type === "h2") {
+        bodySvg = `<rect width="320" height="100" y="0" fill="${spec.top}"/><rect width="320" height="100" y="100" fill="${spec.bottom}"/>`;
+      } else if (spec.type === "h3") {
+        bodySvg =
+          `<rect width="320" height="67" y="0" fill="${spec.stripes[0]}"/>` +
+          `<rect width="320" height="67" y="67" fill="${spec.stripes[1]}"/>` +
+          `<rect width="320" height="66" y="134" fill="${spec.stripes[2]}"/>`;
+      } else if (spec.type === "v3") {
+        bodySvg =
+          `<rect width="107" height="200" x="0" fill="${spec.stripes[0]}"/>` +
+          `<rect width="107" height="200" x="107" fill="${spec.stripes[1]}"/>` +
+          `<rect width="106" height="200" x="214" fill="${spec.stripes[2]}"/>`;
+      } else if (spec.type === "nordic") {
+        bodySvg =
+          `<rect width="320" height="200" fill="${spec.bg}"/>` +
+          `<rect width="36" height="200" x="92" y="0" fill="${spec.cross}"/>` +
+          `<rect width="320" height="36" x="0" y="82" fill="${spec.cross}"/>`;
+      } else if (spec.type === "jp") {
+        bodySvg = `<rect width="320" height="200" fill="#ffffff"/><circle cx="160" cy="100" r="52" fill="#bc002d"/>`;
+      } else if (spec.type === "br") {
+        bodySvg =
+          `<rect width="320" height="200" fill="#009b3a"/>` +
+          `<polygon points="160,22 292,100 160,178 28,100" fill="#ffdf00"/>` +
+          `<circle cx="160" cy="100" r="42" fill="#002776"/>`;
+      } else if (spec.type === "tr") {
+        bodySvg =
+          `<rect width="320" height="200" fill="#e30a17"/>` +
+          `<circle cx="132" cy="100" r="44" fill="#ffffff"/>` +
+          `<circle cx="145" cy="100" r="35" fill="#e30a17"/>` +
+          `<polygon points="188,100 172,105 177,89 177,111 172,95" fill="#ffffff"/>`;
+      } else if (spec.type === "kr") {
+        bodySvg =
+          `<rect width="320" height="200" fill="#ffffff"/>` +
+          `<circle cx="160" cy="100" r="44" fill="#cd2e3a"/>` +
+          `<path d="M116,100 A22,22 0 0,0 160,100 A22,22 0 0,1 204,100 A44,44 0 0,1 116,100 Z" fill="#0047a0"/>`;
+      } else if (spec.type === "gb") {
+        bodySvg =
+          `<rect width="320" height="200" fill="#012169"/>` +
+          `<line x1="0" y1="0" x2="320" y2="200" stroke="#ffffff" stroke-width="34"/>` +
+          `<line x1="320" y1="0" x2="0" y2="200" stroke="#ffffff" stroke-width="34"/>` +
+          `<line x1="0" y1="0" x2="320" y2="200" stroke="#c8102e" stroke-width="18"/>` +
+          `<line x1="320" y1="0" x2="0" y2="200" stroke="#c8102e" stroke-width="18"/>` +
+          `<rect x="132" y="0" width="56" height="200" fill="#ffffff"/>` +
+          `<rect x="0" y="72" width="320" height="56" fill="#ffffff"/>` +
+          `<rect x="142" y="0" width="36" height="200" fill="#c8102e"/>` +
+          `<rect x="0" y="82" width="320" height="36" fill="#c8102e"/>`;
+      }
+
+      return `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${countryName || c}">${bodySvg}</svg>`;
+    }
+
+    function applyFlagToFrame(country) {
+      const frame = document.querySelector(".flag-frame");
+      if (!frame || !country) return;
+      const code = String(country.code || "").toLowerCase();
+      const label = country.name || code.toUpperCase();
+
+      // Сразу ставим надёжный SVG-флаг, а затем поверх пробуем подгрузить HQ PNG с flagcdn.com
+      frame.innerHTML = `<div id="svg-flag-layer" class="w-full h-full">${renderFallbackSvgFlag(code, label)}</div><img id="flag-image" alt="Флаг ${label}" class="hidden w-full h-full object-cover" />`;
+      const img = document.getElementById("flag-image");
+      const svgLayer = document.getElementById("svg-flag-layer");
+
+      if (img) {
+        img.onload = () => {
+          img.classList.remove("hidden");
+          if (svgLayer) svgLayer.classList.add("hidden");
+        };
+        img.onerror = () => {
+          img.classList.add("hidden");
+          if (svgLayer) svgLayer.classList.remove("hidden");
+        };
+        img.src = `https://flagcdn.com/w320/${code}.png`;
+      }
+    }
+
     function formatTime(sec) {
       const safe = Math.max(0, Math.floor(sec));
       const m = Math.floor(safe / 60);
@@ -363,8 +470,8 @@
       if (bannerEl) {
         bannerEl.textContent = "Кто угадает первым? Пиши в чат!";
       }
-      if (flagEl && state.currentCountry) {
-        flagEl.src = `https://flagcdn.com/w320/${state.currentCountry.code}.png`;
+      if (state.currentCountry) {
+        applyFlagToFrame(state.currentCountry);
       }
 
       renderLetterTiles();
