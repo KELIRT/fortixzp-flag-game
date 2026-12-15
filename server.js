@@ -49,6 +49,15 @@ process.on("unhandledRejection", (reason) => {
 
 app.use(express.json({ limit: "5mb" }));
 app.use(express.urlencoded({ extended: true }));
+app.use((req, res, next) => {
+  res.header("Access-Control-Allow-Origin", "*");
+  res.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(204);
+  }
+  next();
+});
 app.use(express.static(path.join(__dirname)));
 
 function pushRecentChat(userKey, data) {
@@ -78,7 +87,7 @@ function broadcastToRoom(roomKey, payload) {
   wss.clients.forEach((client) => {
     if (client.readyState !== WebSocket.OPEN) return;
     const clientUser = String(client.userKey || client.roomKey || "").split(":")[0];
-    if (!clientUser || clientUser === baseUser || client.roomKey === roomKey) {
+    if (!clientUser || clientUser === baseUser || client.roomKey === roomKey || !clientUser) {
       try {
         client.send(raw);
         sentCount += 1;
@@ -89,6 +98,7 @@ function broadcastToRoom(roomKey, payload) {
   });
   if (payload?.event === "chat") {
     diagnostics.totalWsBroadcasts += sentCount;
+    console.log(`📡 WS [${roomKey}] -> отправлено клиентам: ${sentCount}`);
   }
 }
 
@@ -177,13 +187,82 @@ async function resolveRoomIdByUsername(username) {
   const cleanUser = String(username || "").replace(/^@/, "").trim();
   if (!cleanUser) return "";
 
+  const headers = {
+    "User-Agent":
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Referer": `https://www.tiktok.com/@${encodeURIComponent(cleanUser)}`
+  };
+
   try {
-    const res = await fetch(`https://www.tiktok.com/@${encodeURIComponent(cleanUser)}/live`, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7"
+    const res = await fetch(`https://www.tiktok.com/@${encodeURIComponent(cleanUser)}/live`, { headers });
+    const html = await res.text();
+    const patterns = [
+      /"roomId"\s*:\s*"(\d{10,25})"/,
+      /room_id=(\d{10,25})/,
+      /"room_id"\s*:\s*"?(\d{10,25})"?/,
+      /liveRoomUserInfo[\s\S]{0,400}?"roomId"\s*:\s*"(\d{10,25})"/
+    ];
+    for (const re of patterns) {
+      const match = html.match(re);
+      if (match && match[1]) {
+        return match[1];
       }
+    }
+  } catch (e) {
+    recordError("resolveRoomId", e);
+  }
+
+  try {
+    const apiUrl = `https://webcast.tiktok.com/webcast/room/live_data/?room_id=&unique_id=${encodeURIComponent(cleanUser)}&aid=1988`;
+    const apiRes = await fetch(apiUrl, { headers });
+    const text = await apiRes.text();
+    const match = text.match(/"room_id"\s*:\s*"?(\d{10,25})"?/) || text.match(/"roomId"\s*:\s*"(\d{10,25})"/);
+    if (match && match[1]) {
+      return match[1];
+    }
+  } catch (e) {
+    recordError("resolveRoomId.webcast", e);
+  }
+
+  return "";
+}
+
+async function refreshRoomIdAutomatically(username = DEFAULT_USERNAME) {
+  const cleanUser = String(username || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
+  const foundRoomId = await resolveRoomIdByUsername(cleanUser);
+
+  if (foundRoomId) {
+    const prevRoomId = runtimeDefaultRoomId;
+    runtimeDefaultRoomId = foundRoomId;
+
+    const targetKey = `${cleanUser}:${foundRoomId}`;
+    const currentActive = activeRooms.get(targetKey);
+
+    if (!currentActive || !currentActive.connected) {
+      if (prevRoomId && prevRoomId !== foundRoomId) {
+        const oldKey = `${cleanUser}:${prevRoomId}`;
+        const oldRoom = activeRooms.get(oldKey);
+        if (oldRoom) {
+          clearTimeout(oldRoom.retryTimer);
+          try { oldRoom.connection?.disconnect(); } catch (e) {}
+          activeRooms.delete(oldKey);
+        }
+        console.log(`🔁 Обнаружен новый Room ID для @${cleanUser}: ${foundRoomId} (был ${prevRoomId})`);
+      }
+      ensureTikTokListener(cleanUser, foundRoomId);
+    }
+    return foundRoomId;
+  }
+
+  const fallbackRoomId = runtimeDefaultRoomId || DEFAULT_ROOM_ID;
+  const fallbackKey = fallbackRoomId ? `${cleanUser}:${fallbackRoomId}` : cleanUser;
+  const existing = activeRooms.get(fallbackKey);
+  if (fallbackRoomId && (!existing || !existing.connected)) {
+    ensureTikTokListener(cleanUser, fallbackRoomId);
+  }
+  return fallbackRoomId;
+}
     });
     const html = await res.text();
     const patterns = [
@@ -331,23 +410,23 @@ function ensureTikTokListener(username, presetRoomId = "") {
           });
 
         tiktokLive.on(WebcastEvent.CHAT || "chat", (data) => {
-          const uniqueId = data?.user?.uniqueId || data?.uniqueId || "user";
-          const nickname = data?.user?.nickname || data?.nickname || uniqueId;
-          const comment = data?.comment || "";
+          const uniqueId = data?.user?.uniqueId || data?.uniqueId || data?.common?.uniqueId || "user";
+          const nickname = data?.user?.nickname || data?.nickname || data?.common?.nickname || uniqueId;
+          const comment = data?.comment || data?.msgContent || data?.text || "";
           const avatar =
             data?.user?.profilePictureUrl ||
             data?.profilePictureUrl ||
             data?.user?.avatarThumb?.urlList?.[0] ||
             "";
 
-          if (!comment) return;
+          if (!String(comment).trim()) return;
 
           console.log(`💬 [${cleanUser}] ${nickname}: ${comment}`);
 
           const chatData = {
             uniqueId,
             nickname,
-            comment,
+            comment: String(comment).trim(),
             profilePictureUrl: avatar
           };
           pushRecentChat(cleanUser, chatData);
@@ -356,6 +435,18 @@ function ensureTikTokListener(username, presetRoomId = "") {
             event: "chat",
             data: chatData
           });
+          if (roomKey !== cleanUser) {
+            broadcastToRoom(cleanUser, {
+              event: "chat",
+              data: chatData
+            });
+          }
+        });
+
+        tiktokLive.on("rawData", (messageType, binary) => {
+          if (messageType === "WebcastChatMessage") {
+            diagnostics.lastChatReceivedAt = Date.now();
+          }
         });
 
         tiktokLive.on(ControlEvent.DISCONNECTED || "disconnected", () => {
