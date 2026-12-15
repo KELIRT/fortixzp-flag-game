@@ -249,6 +249,7 @@
 
   <script>
     const DEFAULT_USER = "fortixzp";
+    const DEFAULT_ROOM_ID = "7719534990010157876";
     const DEFAULT_TOKEN = "d33a0278fc35b06e8390f12a76f84b41964e722a60573541c13ba95baa45443d";
 
     const COUNTRIES = [
@@ -744,6 +745,12 @@
               );
             } else if (msg?.type === "tiktok-chat" && msg.comment) {
               processIncomingChat(msg.nickname || msg.uniqueId || msg.user, msg.comment, msg.avatar);
+            } else if (msg?.comment || msg?.message || msg?.text) {
+              processIncomingChat(
+                msg.nickname || msg.uniqueId || msg.user,
+                msg.comment || msg.message || msg.text,
+                msg.profilePictureUrl || msg.avatar
+              );
             }
           } catch (e) {}
         };
@@ -879,7 +886,7 @@
       const sioHost = params.get("sio") || "https://tiktok-chat-reader.zerody.one";
       const bridgeUser = (params.get("username") || params.get("user") || DEFAULT_USER).replace(/^@/, "").trim();
       const bridgeToken = (params.get("token") || DEFAULT_TOKEN).trim();
-      const roomIdParam = (params.get("room") || "").trim();
+      const roomIdParam = (params.get("room") || DEFAULT_ROOM_ID).trim();
 
       if (bridgeUser) {
         connectServerWebSocket(bridgeUser, roomIdParam);
@@ -888,6 +895,7 @@
           token: bridgeToken,
           query: {
             username: bridgeUser,
+            roomId: roomIdParam,
             ...(bridgeToken ? { token: bridgeToken } : {})
           }
         });
