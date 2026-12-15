@@ -118,6 +118,7 @@ function pushRecentChat(userKey, data) {
   }
 
   broadcastSseEvent("chat", entry, id);
+  console.log(`💬 [chat #${id}] @${userKey} -> ${entry.nickname}: ${entry.comment} (SSE клиентов: ${sseClients.size})`);
   return entry;
 }
 
@@ -585,6 +586,32 @@ app.post("/api/game/guess", (req, res) => {
     alreadyScored: false,
     game: gameState
   });
+});
+
+// Переход к следующему раунду по запросу панели управления
+app.post("/api/game/next", (req, res) => {
+  const body = req.body || {};
+  const nextRound = Number(body.round) || Number(gameState.round || 1) + 1;
+  gameState.round = nextRound;
+  gameState.phase = "PLAYING";
+  gameState.winner = null;
+  gameState.attempts = 0;
+  gameState.updatedAt = Date.now();
+  broadcastSseEvent("game", { action: "next", game: gameState });
+  return res.status(200).json({ ok: true, game: gameState });
+});
+
+// Полный сброс игры и статистики раунда по запросу панели управления
+app.post("/api/game/reset", (req, res) => {
+  gameState.round = 1;
+  gameState.phase = "PLAYING";
+  gameState.timeLeft = 90;
+  gameState.attempts = 0;
+  gameState.winner = null;
+  gameState.leaderboard = [];
+  gameState.updatedAt = Date.now();
+  broadcastSseEvent("game", { action: "reset", game: gameState });
+  return res.status(200).json({ ok: true, game: gameState });
 });
 
 // Статус подключения сервера и активного TikTok LIVE потока
