@@ -382,6 +382,7 @@
       activeUsers: new Set(),
       mainTimer: null,
       intermissionTimer: null,
+      ws: null,
       socketIo: null,
       broadcastChannel: null,
       obsFrame: null,
@@ -390,272 +391,204 @@
       lastSystemMsg: ""
     };
 
-    function normalizeText(str) {
-      return String(str || "")
+    function getFlagUrl(code) {
+      return `https://flagcdn.com/w320/${code.toLowerCase()}.png`;
+    }
+
+    function getAvatarUrl(seed) {
+      const text = encodeURIComponent(String(seed || "U").slice(0, 2).toUpperCase());
+      return `https://placehold.co/96x96/47113d/ff9ce3?text=${text}`;
+    }
+
+    function formatTime(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${String(r).padStart(2, "0")}`;
+    }
+
+    function normalizeGuess(text) {
+      return String(text || "")
         .toLowerCase()
         .replace(/ё/g, "е")
-        .replace(/[^a-zа-я0-9\s]/g, "")
+        .replace(/[^a-zа-я0-9\s-]/gi, " ")
         .replace(/\s+/g, " ")
         .trim();
-    }
-
-    function levenshtein(a, b) {
-      if (a === b) return 0;
-      if (!a.length) return b.length;
-      if (!b.length) return a.length;
-      const matrix = Array.from({ length: a.length + 1 }, (_, i) => [i]);
-      for (let j = 0; j <= b.length; j++) matrix[0][j] = j;
-      for (let i = 1; i <= a.length; i++) {
-        for (let j = 1; j <= b.length; j++) {
-          const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-          matrix[i][j] = Math.min(
-            matrix[i - 1][j] + 1,
-            matrix[i][j - 1] + 1,
-            matrix[i - 1][j - 1] + cost
-          );
-        }
-      }
-      return matrix[a.length][b.length];
-    }
-
-    function isCorrectGuess(message, country) {
-      const clean = normalizeText(message);
-      if (!clean || clean.length < 2) return false;
-
-      const targets = [normalizeText(country.name), ...(country.aliases || []).map(normalizeText)];
-      for (const target of targets) {
-        if (!target) continue;
-        if (clean === target) return true;
-        const maxDist = target.length <= 4 ? 0 : target.length <= 7 ? 1 : 2;
-        if (maxDist > 0 && Math.abs(clean.length - target.length) <= maxDist) {
-          if (levenshtein(clean, target) <= maxDist) return true;
-        }
-      }
-      return false;
-    }
-
-    function getAvatarUrl(name, providedUrl) {
-      if (providedUrl && providedUrl.startsWith("http")) return providedUrl;
-      const letter = encodeURIComponent((name || "?").trim().charAt(0).toUpperCase() || "?");
-      return `https://placehold.co/100x100/47113d/ff9ce3?text=${letter}`;
     }
 
     function pickNextCountry() {
       if (state.usedCodes.size >= COUNTRIES.length) {
         state.usedCodes.clear();
       }
-      const available = COUNTRIES.filter(c => !state.usedCodes.has(c.code));
-      const chosen = available[Math.floor(Math.random() * available.length)];
+      const pool = COUNTRIES.filter((c) => !state.usedCodes.has(c.code));
+      const chosen = pool[Math.floor(Math.random() * pool.length)] || COUNTRIES[0];
       state.usedCodes.add(chosen.code);
       return chosen;
     }
 
-    function startNewRound() {
+    function renderLetterTiles() {
+      const container = document.getElementById("letters-container");
+      if (!container || !state.currentCountry) return;
+
+      container.innerHTML = "";
+      const words = state.currentCountry.name.split(" ");
+      const totalChars = state.currentCountry.name.replace(/\s+/g, "").length;
+      const tileSize = totalChars > 11 ? 24 : totalChars > 8 ? 28 : 32;
+
+      let globalCharIdx = 0;
+
+      words.forEach((word) => {
+        const wordRow = document.createElement("div");
+        wordRow.className = "flex items-center justify-center gap-1.5 flex-wrap";
+
+        for (let i = 0; i < word.length; i += 1) {
+          const ch = word[i];
+          const idx = globalCharIdx;
+          globalCharIdx += 1;
+
+          const tile = document.createElement("div");
+          const isRevealed = state.phase !== "PLAYING" || state.revealedIndices.has(idx);
+
+          tile.className = `letter-tile ${isRevealed ? "" : "hidden-letter"}`;
+          tile.style.width = `${tileSize}px`;
+          tile.style.height = `${tileSize}px`;
+          tile.style.fontSize = `${Math.max(11, Math.floor(tileSize * 0.48))}px`;
+          tile.textContent = isRevealed ? ch : "?";
+          wordRow.appendChild(tile);
+        }
+
+        container.appendChild(wordRow);
+      });
+    }
+
+    function revealRandomHintLetter() {
+      if (!state.currentCountry || state.phase !== "PLAYING") return;
+      const nameNoSpaces = state.currentCountry.name.replace(/\s+/g, "");
+      const hidden = [];
+      for (let i = 0; i < nameNoSpaces.length; i += 1) {
+        if (!state.revealedIndices.has(i)) hidden.push(i);
+      }
+      if (hidden.length > 1) {
+        const pick = hidden[Math.floor(Math.random() * hidden.length)];
+        state.revealedIndices.add(pick);
+        sound.letterHint();
+        renderLetterTiles();
+      }
+    }
+
+    function renderLeaderboard() {
+      const list = document.getElementById("leaderboard-list");
+      const playersEl = document.getElementById("players-count");
+      if (!list) return;
+
+      const sorted = Array.from(state.players.values()).sort((a, b) => b.score - a.score);
+      if (playersEl) {
+        const activeCount = Math.max(1, state.activeUsers.size, sorted.length);
+        playersEl.textContent = String(activeCount);
+      }
+
+      if (sorted.length === 0) {
+        list.innerHTML = `<div class="text-xs text-white/40 text-center my-auto">Пока нет очков</div>`;
+        return;
+      }
+
+      list.innerHTML = "";
+      sorted.slice(0, 6).forEach((p, idx) => {
+        const row = document.createElement("div");
+        row.className = "flex items-center justify-between gap-1.5 bg-white/5 rounded-xl px-2 py-1 text-xs";
+        row.innerHTML = `
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-extrabold text-[#ff9ce3] shrink-0">${idx + 1}.</span>
+            <span class="font-semibold text-white truncate">${escapeHtml(p.name)}</span>
+          </div>
+          <span class="font-display font-bold text-[#fface7] shrink-0">${p.score}</span>
+        `;
+        list.appendChild(row);
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function appendChatMessage(user, comment, avatar, isWinnerGuess = false) {
+      const list = document.getElementById("chat-list");
+      if (!list) return;
+
+      const item = document.createElement("div");
+      item.className = `chat-item flex items-start gap-1.5 text-[11px] leading-snug rounded-xl px-2 py-1 ${
+        isWinnerGuess ? "bg-emerald-500/25 border border-emerald-400/50" : "bg-white/5"
+      }`;
+      item.innerHTML = `
+        <img src="${escapeHtml(avatar || getAvatarUrl(user))}" alt="" class="w-4 h-4 rounded-full object-cover shrink-0 mt-0.5 bg-[#250820]" />
+        <div class="min-w-0 break-words">
+          <span class="font-bold text-[#ff9ce3]">${escapeHtml(user || "Зритель")}:</span>
+          <span class="text-white/95">${escapeHtml(comment)}</span>
+        </div>
+      `;
+      list.appendChild(item);
+
+      while (list.children.length > 35) {
+        list.removeChild(list.firstChild);
+      }
+      list.scrollTop = list.scrollHeight;
+    }
+
+    function isCountryGuess(comment, country) {
+      if (!country) return false;
+      const normComment = normalizeGuess(comment);
+      if (!normComment) return false;
+
+      const tokens = normComment.split(" ").filter(Boolean);
+      const candidates = [country.name, ...(country.aliases || [])].map(normalizeGuess).filter(Boolean);
+
+      return candidates.some((cand) => {
+        if (normComment === cand) return true;
+        if (cand.length >= 4 && tokens.includes(cand)) return true;
+        if (cand.length >= 6 && normComment.includes(cand)) return true;
+        return false;
+      });
+    }
+
+    function startIntermission(winnerInfo = null) {
+      state.phase = "INTERMISSION";
+      state.nextRoundCountdown = 10;
+
       clearInterval(state.mainTimer);
       clearInterval(state.intermissionTimer);
 
-      state.round += 1;
-      state.timeLeft = state.roundDuration;
-      state.attempts = 0;
-      state.phase = "PLAYING";
-      state.currentCountry = pickNextCountry();
-      state.revealedIndices.clear();
-
-      document.getElementById("round-display").textContent = state.round;
-      document.getElementById("attempts-display").textContent = "0";
-      updateTimerUI();
-
-      const statusBadge = document.getElementById("status-badge");
-      statusBadge.textContent = "ИДЁТ РАУНД";
-      statusBadge.className = "pink-pill text-[11px] font-display font-black uppercase px-3 py-1 rounded-full tracking-wide";
-
-      document.getElementById("country-pill").textContent = "? ? ?";
-
-      const flagImg = document.getElementById("flag-image");
-      const flagWrapper = document.getElementById("flag-wrapper");
-      flagWrapper.classList.remove("flag-animate");
-      void flagWrapper.offsetWidth;
-      flagWrapper.classList.add("flag-animate");
-
-      const codeLower = state.currentCountry.code.toLowerCase();
-      const codeUpper = state.currentCountry.code.toUpperCase();
-
-      flagImg.onerror = () => {
-        flagImg.onerror = () => {
-          flagImg.onerror = null;
-          const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="213" viewBox="0 0 320 213"><rect width="320" height="213" fill="#270822"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#ff9ce3" font-family="sans-serif" font-weight="900" font-size="56">${codeUpper}</text></svg>`;
-          flagImg.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
-        };
-        flagImg.src = `https://flagsapi.com/${codeUpper}/flat/64.png`;
-      };
-      flagImg.src = `https://flagcdn.com/w320/${codeLower}.png`;
-
-      document.getElementById("winner-empty").classList.remove("hidden");
-      document.getElementById("winner-card").classList.add("hidden");
-
-      renderLetterTiles(false);
-      sound.newRound();
-
-      state.mainTimer = setInterval(() => {
-        if (state.phase !== "PLAYING") return;
-        state.timeLeft -= 1;
-        updateTimerUI();
-
-        const elapsed = state.roundDuration - state.timeLeft;
-        const lettersOnly = state.currentCountry.name.replace(/\s/g, "");
-        if (lettersOnly.length > 3) {
-          if (elapsed === Math.floor(state.roundDuration * 0.45)) revealRandomLetter();
-          if (elapsed === Math.floor(state.roundDuration * 0.72)) revealRandomLetter();
-        }
-
-        if (state.timeLeft <= 10 && state.timeLeft > 0) {
-          sound.tick();
-        }
-
-        if (state.timeLeft <= 0) {
-          handleRoundEnd(null);
-        }
-      }, 1000);
-    }
-
-    function updateTimerUI() {
-      const timerEl = document.getElementById("timer-display");
-      const mins = Math.floor(state.timeLeft / 60);
-      const secs = state.timeLeft % 60;
-      timerEl.textContent = `${mins}:${secs < 10 ? "0" : ""}${secs}`;
-
-      if (state.timeLeft <= 10 && state.phase === "PLAYING") {
-        timerEl.classList.add("timer-urgent");
-      } else {
-        timerEl.classList.remove("timer-urgent");
-      }
-    }
-
-    function revealRandomLetter() {
-      const chars = state.currentCountry.name.split("");
-      const candidates = [];
-      chars.forEach((ch, idx) => {
-        if (ch !== " " && !state.revealedIndices.has(idx)) {
-          candidates.push(idx);
-        }
-      });
-      if (candidates.length <= 1) return;
-      const pick = candidates[Math.floor(Math.random() * candidates.length)];
-      state.revealedIndices.add(pick);
-      renderLetterTiles(false, pick);
-      sound.letterHint();
-    }
-
-    function renderLetterTiles(revealAll = false, justRevealedIdx = -1) {
-      const container = document.getElementById("letters-container");
-      container.innerHTML = "";
-
-      const fullWord = state.currentCountry.name;
-      const words = fullWord.split(" ");
-      const longestWordLen = Math.max(...words.map(w => w.length));
-
-      const stageWidth = document.getElementById("stream-stage")?.clientWidth || 360;
-      const availableWidth = Math.max(240, (container.clientWidth || (stageWidth - 36)) - 8);
-      const gapPx = longestWordLen >= 12 ? 3 : longestWordLen >= 9 ? 4 : 6;
-      const maxTileWidth = Math.floor((availableWidth - gapPx * (longestWordLen - 1)) / longestWordLen);
-
-      const tileWidth = Math.max(16, Math.min(34, maxTileWidth));
-      const tileHeight = tileWidth;
-      const fontSize = Math.max(10, Math.min(17, Math.floor(tileWidth * 0.52)));
-      const tileStyle = `width:${tileWidth}px;height:${tileHeight}px;font-size:${fontSize}px;border-radius:50%;`;
-
-      let globalIdx = 0;
-      words.forEach((wordPart, wIdx) => {
-        const row = document.createElement("div");
-        row.className = "flex items-center justify-center w-full max-w-full overflow-hidden";
-        row.style.gap = `${gapPx}px`;
-
-        wordPart.split("").forEach((char) => {
-          const currentIdx = globalIdx;
-          const isShown = revealAll || state.revealedIndices.has(currentIdx);
-          const tile = document.createElement("div");
-          tile.className = `letter-tile ${isShown ? "" : "hidden-letter"}`;
-          tile.setAttribute("style", tileStyle);
-
-          if (revealAll || currentIdx === justRevealedIdx) {
-            tile.classList.add("reveal-flip");
-            tile.style.animationDelay = revealAll ? `${currentIdx * 40}ms` : "0ms";
-          }
-          tile.textContent = isShown ? char : "?";
-          row.appendChild(tile);
-          globalIdx += 1;
-        });
-
-        container.appendChild(row);
-        if (wIdx < words.length - 1) {
-          globalIdx += 1;
-        }
-      });
-    }
-
-    function handleRoundEnd(winner) {
-      if (state.phase !== "PLAYING") return;
-      state.phase = "INTERMISSION";
-      clearInterval(state.mainTimer);
-
-      const timerEl = document.getElementById("timer-display");
-      timerEl.classList.remove("timer-urgent");
-
-      document.getElementById("country-pill").textContent = state.currentCountry.name;
-      renderLetterTiles(true);
-
-      const statusBadge = document.getElementById("status-badge");
-      const winnerEmpty = document.getElementById("winner-empty");
+      const badge = document.getElementById("status-badge");
+      const countryPill = document.getElementById("country-pill");
+      const emptySlot = document.getElementById("winner-empty");
       const winnerCard = document.getElementById("winner-card");
-      const winnerSubtitle = document.getElementById("winner-subtitle");
-      const winnerName = document.getElementById("winner-name");
-      const winnerPoints = document.getElementById("winner-points");
-      const winnerAvatar = document.getElementById("winner-avatar");
-      const winnerCrown = document.getElementById("winner-crown");
+      const countdownEl = document.getElementById("next-round-timer");
 
-      winnerEmpty.classList.add("hidden");
-      winnerCard.classList.remove("hidden");
+      if (badge) badge.textContent = winnerInfo ? "УГАДАЛИ!" : "ВРЕМЯ ВЫШЛО";
+      if (countryPill && state.currentCountry) countryPill.textContent = state.currentCountry.name;
+      renderLetterTiles();
 
-      if (winner) {
-        statusBadge.textContent = "УГАДАНО";
-        const earned = Math.max(25, Math.min(100, 35 + Math.round((state.timeLeft / state.roundDuration) * 65)));
+      if (countdownEl) countdownEl.textContent = String(state.nextRoundCountdown);
 
-        const existing = state.players.get(winner.name) || {
-          name: winner.name,
-          avatar: winner.avatar,
-          score: 0
-        };
-        existing.score += earned;
-        if (winner.avatar) existing.avatar = winner.avatar;
-        state.players.set(winner.name, existing);
-
-        winnerSubtitle.textContent = "УГАДАЛ ПЕРВЫМ";
-        winnerName.textContent = winner.name;
-        winnerPoints.textContent = `+${earned} очков`;
-        winnerPoints.classList.remove("hidden");
-        winnerCrown.classList.remove("hidden");
-        winnerAvatar.src = getAvatarUrl(winner.name, existing.avatar);
-
-        renderLeaderboard();
-        sound.win();
+      if (winnerInfo && winnerCard && emptySlot) {
+        emptySlot.classList.add("hidden");
+        winnerCard.classList.remove("hidden");
+        document.getElementById("winner-name").textContent = winnerInfo.name;
+        document.getElementById("winner-points").textContent = `+${winnerInfo.points} очков`;
+        document.getElementById("winner-avatar").src = winnerInfo.avatar || getAvatarUrl(winnerInfo.name);
         launchConfetti();
-      } else {
-        statusBadge.textContent = "ВРЕМЯ ВЫШЛО";
-        winnerSubtitle.textContent = "НИКТО НЕ УГАДАЛ";
-        winnerName.textContent = state.currentCountry.name;
-        winnerPoints.classList.add("hidden");
-        winnerCrown.classList.add("hidden");
-        winnerAvatar.src = `https://flagcdn.com/w160/${state.currentCountry.code}.png`;
-        sound.timeout();
+      } else if (emptySlot && winnerCard) {
+        winnerCard.classList.add("hidden");
+        emptySlot.classList.remove("hidden");
       }
-
-      state.nextRoundCountdown = 10;
-      const nextTimerEl = document.getElementById("next-round-timer");
-      nextTimerEl.textContent = state.nextRoundCountdown;
 
       state.intermissionTimer = setInterval(() => {
         state.nextRoundCountdown -= 1;
-        nextTimerEl.textContent = Math.max(0, state.nextRoundCountdown);
+        const el = document.getElementById("next-round-timer");
+        if (el) el.textContent = String(Math.max(0, state.nextRoundCountdown));
         if (state.nextRoundCountdown <= 0) {
           clearInterval(state.intermissionTimer);
           startNewRound();
@@ -663,111 +596,133 @@
       }, 1000);
     }
 
-    function processIncomingChat(username, text, avatarUrl) {
-      const cleanUser = (username || "Зритель").trim();
-      const cleanMsg = (text || "").trim();
-      if (!cleanMsg) return;
+    function startNewRound() {
+      clearInterval(state.mainTimer);
+      clearInterval(state.intermissionTimer);
 
-      state.activeUsers.add(cleanUser);
-      document.getElementById("players-count").textContent = Math.max(1, state.activeUsers.size);
+      state.round += 1;
+      state.attempts = 0;
+      state.timeLeft = state.roundDuration;
+      state.phase = "PLAYING";
+      state.currentCountry = pickNextCountry();
+      state.revealedIndices = new Set();
 
-      const resolvedAvatar = getAvatarUrl(cleanUser, avatarUrl);
-      const isMatch = state.phase === "PLAYING" && isCorrectGuess(cleanMsg, state.currentCountry);
+      // Сразу открываем первую букву страны
+      state.revealedIndices.add(0);
 
-      appendChatMessage(cleanUser, cleanMsg, resolvedAvatar, isMatch);
+      const roundEl = document.getElementById("round-display");
+      const attemptsEl = document.getElementById("attempts-display");
+      const timerEl = document.getElementById("timer-display");
+      const badgeEl = document.getElementById("status-badge");
+      const pillEl = document.getElementById("country-pill");
+      const flagImg = document.getElementById("flag-image");
+      const flagWrapper = document.getElementById("flag-wrapper");
+      const emptySlot = document.getElementById("winner-empty");
+      const winnerCard = document.getElementById("winner-card");
+
+      if (roundEl) roundEl.textContent = String(state.round);
+      if (attemptsEl) attemptsEl.textContent = "0";
+      if (timerEl) {
+        timerEl.textContent = formatTime(state.timeLeft);
+        timerEl.classList.remove("timer-urgent");
+      }
+      if (badgeEl) badgeEl.textContent = "ИДЁТ РАУНД";
+      if (pillEl) pillEl.textContent = "? ? ?";
+      if (emptySlot && winnerCard) {
+        winnerCard.classList.add("hidden");
+        emptySlot.classList.remove("hidden");
+      }
+
+      if (flagImg) {
+        flagImg.classList.remove("flag-animate");
+        void flagImg.offsetWidth;
+        flagImg.src = getFlagUrl(state.currentCountry.code);
+        flagImg.onerror = () => {
+          flagImg.onerror = null;
+          flagImg.src = `https://placehold.co/320x213/47113d/ff9ce3?text=${encodeURIComponent(state.currentCountry.name)}`;
+        };
+        flagImg.classList.add("flag-animate");
+      }
+      if (flagWrapper) {
+        flagWrapper.classList.remove("flag-animate");
+        void flagWrapper.offsetWidth;
+        flagWrapper.classList.add("flag-animate");
+      }
+
+      renderLetterTiles();
+      sound.newRound();
+
+      state.mainTimer = setInterval(() => {
+        if (state.phase !== "PLAYING") return;
+        state.timeLeft -= 1;
+
+        const tEl = document.getElementById("timer-display");
+        if (tEl) {
+          tEl.textContent = formatTime(Math.max(0, state.timeLeft));
+          if (state.timeLeft <= 10 && state.timeLeft > 0) {
+            tEl.classList.add("timer-urgent");
+          } else {
+            tEl.classList.remove("timer-urgent");
+          }
+        }
+
+        if (state.timeLeft > 0 && state.timeLeft <= 10) {
+          sound.tick();
+        }
+
+        // Подсказка новой буквы каждые 30 секунд
+        if (state.timeLeft > 0 && state.timeLeft % 30 === 0) {
+          revealRandomHintLetter();
+        }
+
+        if (state.timeLeft <= 0) {
+          clearInterval(state.mainTimer);
+          sound.timeout();
+          startIntermission(null);
+        }
+      }, 1000);
+    }
+
+    function processIncomingChat(user, comment, avatar) {
+      const cleanComment = String(comment || "").trim();
+      if (!cleanComment) return;
+
+      const playerName = String(user || "Зритель").trim() || "Зритель";
+      const playerAvatar = avatar || getAvatarUrl(playerName);
+      state.activeUsers.add(playerName.toLowerCase());
+
+      let wonThisMsg = false;
 
       if (state.phase === "PLAYING") {
         state.attempts += 1;
-        document.getElementById("attempts-display").textContent = state.attempts;
+        const attemptsEl = document.getElementById("attempts-display");
+        if (attemptsEl) attemptsEl.textContent = String(state.attempts);
 
-        if (isMatch) {
-          handleRoundEnd({ name: cleanUser, avatar: resolvedAvatar });
+        if (isCountryGuess(cleanComment, state.currentCountry)) {
+          wonThisMsg = true;
+          const speedBonus = Math.max(25, Math.round((state.timeLeft / state.roundDuration) * 100));
+          const existing = state.players.get(playerName.toLowerCase()) || {
+            name: playerName,
+            score: 0,
+            avatar: playerAvatar
+          };
+          existing.name = playerName;
+          existing.avatar = playerAvatar;
+          existing.score += speedBonus;
+          state.players.set(playerName.toLowerCase(), existing);
+
+          renderLeaderboard();
+          sound.win();
+          startIntermission({
+            name: playerName,
+            points: speedBonus,
+            avatar: playerAvatar
+          });
         }
       }
-    }
 
-    function appendChatMessage(username, text, avatarUrl, isWinner) {
-      const chatList = document.getElementById("chat-list");
-      const row = document.createElement("div");
-      row.className = "chat-item flex items-center gap-1.5 text-[11px] leading-tight";
-
-      const img = document.createElement("img");
-      img.src = avatarUrl;
-      img.alt = "";
-      img.className = "w-4 h-4 rounded-full object-cover shrink-0 bg-[#250820]";
-      img.onerror = () => {
-        img.onerror = null;
-        img.src = getAvatarUrl(username);
-      };
-
-      const nameSpan = document.createElement("span");
-      nameSpan.className = `font-bold shrink-0 max-w-[78px] truncate ${isWinner ? "text-[#ff9ce3]" : "text-rose-300/90"}`;
-      nameSpan.textContent = username;
-
-      const msgSpan = document.createElement("span");
-      msgSpan.className = `truncate ${isWinner ? "text-emerald-300 font-extrabold" : "text-white/90"}`;
-      msgSpan.textContent = text;
-
-      row.appendChild(img);
-      row.appendChild(nameSpan);
-      row.appendChild(msgSpan);
-      chatList.appendChild(row);
-
-      while (chatList.children.length > 6) {
-        chatList.removeChild(chatList.firstChild);
-      }
-    }
-
-    function renderLeaderboard() {
-      const list = document.getElementById("leaderboard-list");
-      list.innerHTML = "";
-
-      const sorted = Array.from(state.players.values())
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 3);
-
-      if (sorted.length === 0) {
-        const empty = document.createElement("div");
-        empty.className = "text-[11px] text-white/40 my-auto text-center";
-        empty.textContent = "Пока нет очков";
-        list.appendChild(empty);
-        return;
-      }
-
-      const rankColors = ["text-amber-300", "text-slate-300", "text-amber-600"];
-
-      sorted.forEach((player, idx) => {
-        const row = document.createElement("div");
-        row.className = "flex items-center justify-between gap-1.5 text-[11px] bg-white/5 rounded-lg px-1.5 py-1";
-
-        const left = document.createElement("div");
-        left.className = "flex items-center gap-1.5 min-w-0";
-
-        const rank = document.createElement("span");
-        rank.className = `font-display font-black w-3 text-center ${rankColors[idx] || "text-white/70"}`;
-        rank.textContent = idx + 1;
-
-        const avatar = document.createElement("img");
-        avatar.src = getAvatarUrl(player.name, player.avatar);
-        avatar.alt = "";
-        avatar.className = "w-4 h-4 rounded-full object-cover shrink-0";
-
-        const name = document.createElement("span");
-        name.className = "font-bold text-white truncate";
-        name.textContent = player.name;
-
-        left.appendChild(rank);
-        left.appendChild(avatar);
-        left.appendChild(name);
-
-        const score = document.createElement("span");
-        score.className = "font-display font-extrabold text-[#ff9ce3] shrink-0";
-        score.textContent = player.score;
-
-        row.appendChild(left);
-        row.appendChild(score);
-        list.appendChild(row);
-      });
+      appendChatMessage(playerName, cleanComment, playerAvatar, wonThisMsg);
+      renderLeaderboard();
     }
 
     function connectBroadcastBridge() {
@@ -786,6 +741,33 @@
           } else if (typeof payload === "string" && payload.trim()) {
             processIncomingChat("Зритель", payload.trim());
           }
+        };
+      } catch (e) {}
+    }
+
+    function connectServerWebSocket(targetUser, targetRoomId) {
+      try {
+        if (state.ws) {
+          try { state.ws.close(); } catch (e) {}
+        }
+        const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const qs = new URLSearchParams({ user: targetUser });
+        if (targetRoomId) qs.set("room", targetRoomId);
+        const wsUrl = `${proto}//${window.location.host}/ws?${qs.toString()}`;
+
+        const ws = new WebSocket(wsUrl);
+        state.ws = ws;
+
+        ws.onmessage = (event) => {
+          try {
+            const msg = JSON.parse(event.data);
+            if (msg?.event === "chat" && msg.data) {
+              const d = msg.data;
+              processIncomingChat(d.nickname || d.uniqueId, d.comment, d.profilePictureUrl);
+            } else if (msg?.event === "system" && msg.message) {
+              appendChatMessage("Система", msg.message, getAvatarUrl("S"), false);
+            }
+          } catch (e) {}
         };
       } catch (e) {}
     }
@@ -1060,9 +1042,11 @@
       const sioHost = params.get("sio") || "https://tiktok-chat-reader.zerody.one";
       const bridgeUser = (params.get("username") || params.get("user") || DEFAULT_BRIDGE_USER).replace(/^@/, "").trim();
       const bridgeToken = (params.get("token") || DEFAULT_BRIDGE_TOKEN).trim();
+      const roomIdParam = (params.get("room") || "").trim();
       const defaultObsUrl = `https://tiktok-chat-reader.zerody.one/obs.html?username=${encodeURIComponent(bridgeUser)}&showLikes=0&showChats=1&showGifts=0&showFollows=0&showJoins=0&bgColor=rgb(24,23,28)&fontColor=rgb(227,229,235)&fontSize=1.3em${bridgeToken ? `&token=${encodeURIComponent(bridgeToken)}` : ""}`;
       const obsUrl = params.get("obs") || defaultObsUrl;
 
+      connectServerWebSocket(bridgeUser, roomIdParam);
       connectObsBridge(obsUrl, bridgeUser);
 
       connectSocketIO(sioHost, {
