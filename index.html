@@ -263,6 +263,18 @@
   <script>
     const DEFAULT_USER = "fortixzp";
     const DEFAULT_ROOM_ID = "7719534990010157876";
+    const DEFAULT_SERVER_ORIGIN = "https://fortixzp-flag-game.onrender.com";
+
+    function resolveApiUrl(pathWithQuery) {
+      const cleanPath = String(pathWithQuery || "").startsWith("/")
+        ? String(pathWithQuery)
+        : `/${String(pathWithQuery || "")}`;
+      const origin = window.location.origin;
+      if (!origin || origin === "null" || window.location.protocol === "blob:" || window.location.protocol === "file:") {
+        return `${DEFAULT_SERVER_ORIGIN}${cleanPath}`;
+      }
+      return `${origin}${cleanPath}`;
+    }
 
     const COUNTRIES = [
       { code: "ua", name: "УКРАИНА", aliases: ["украина", "украини", "украину", "украйина", "укр", "ukraine"] },
@@ -383,10 +395,10 @@
       chatHistory: [],
       mainTimer: null,
       intermissionTimer: null,
-      ws: null,
-      wsReconnectTimer: null,
       broadcastChannel: null,
-      lastChatSyncTs: 0,
+      lastMessageId: 0,
+      chatPollTimer: null,
+      isPollingChat: false,
       seenChatIds: new Set(),
       lastChatReceivedAt: Date.now(),
       lastErrorReport: "",
@@ -862,79 +874,6 @@
       } catch (e) {}
     }
 
-    function connectServerWebSocket(targetUser, targetRoomId) {
-      try {
-        if (state.wsReconnectTimer) {
-          clearTimeout(state.wsReconnectTimer);
-          state.wsReconnectTimer = null;
-        }
-        if (state.ws) {
-          try {
-            state.ws.onclose = null;
-            state.ws.close();
-          } catch (e) {}
-        }
-        const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-        const qs = new URLSearchParams({ user: targetUser });
-        if (targetRoomId) qs.set("room", targetRoomId);
-        const ws = new WebSocket(`${proto}//${window.location.host}/?${qs.toString()}`);
-        state.ws = ws;
-
-        ws.onmessage = (event) => {
-          try {
-            const msg = JSON.parse(event.data);
-            if (!msg || typeof msg !== "object") return;
-
-            const candidateData = msg.data && typeof msg.data === "object" ? msg.data : msg;
-            const comment =
-              candidateData.comment ||
-              candidateData.message ||
-              candidateData.text ||
-              candidateData.msgContent ||
-              msg.comment ||
-              msg.message ||
-              msg.text ||
-              "";
-
-            if (!String(comment).trim() || msg.event === "system") return;
-
-            const userName =
-              candidateData.nickname ||
-              candidateData.uniqueId ||
-              candidateData.user?.nickname ||
-              candidateData.user?.uniqueId ||
-              msg.nickname ||
-              msg.uniqueId ||
-              msg.user ||
-              "Зритель";
-
-            const avatarUrl =
-              candidateData.profilePictureUrl ||
-              candidateData.avatar ||
-              candidateData.user?.profilePictureUrl ||
-              msg.avatar ||
-              "";
-
-            const eventId = candidateData.msgId || candidateData.id || msg.id || "";
-            processIncomingChat(userName, String(comment).trim(), avatarUrl, eventId);
-          } catch (e) {}
-        };
-
-        ws.onclose = () => {
-          reportChatDiagnostic(`WebSocket закрыт (${targetUser}). Переподключаем...`, true);
-          state.wsReconnectTimer = setTimeout(() => {
-            connectServerWebSocket(targetUser, targetRoomId);
-          }, 3000);
-        };
-
-        ws.onerror = () => {
-          reportChatDiagnostic(`Ошибка WebSocket-соединения с сервером (${window.location.host}).`, true);
-        };
-      } catch (e) {
-        reportChatDiagnostic(`Сбой инициализации WebSocket: ${e?.message || e}`, true);
-      }
-    }
-
     function clearChatDiagnosticBanner() {
       const banner = document.getElementById("chat-diag-banner");
       if (banner) {
@@ -948,92 +887,91 @@
       if (!cleanMsg) return;
       state.lastErrorReport = cleanMsg;
 
-      const list = document.getElementById("chat-list");
-      if (list) {
-        let banner = document.getElementById("chat-diag-banner");
-        if (!banner) {
-          banner = document.createElement("div");
-          banner.id = "chat-diag-banner";
-          banner.className = "rounded-xl px-2 py-1.5 text-[10px] leading-tight bg-rose-500/20 border border-rose-400/50 text-rose-100 shrink-0";
-          list.prepend(banner);
-        }
-        banner.innerHTML = `<div class="font-bold text-rose-200 mb-0.5">⚠️ Отчёт о чате:</div><div>${escapeHtml(cleanMsg)}</div>`;
-      }
-
       if (tryAutoFix && state.autoRepairCount < 20) {
         state.autoRepairCount += 1;
-        const params = new URLSearchParams(window.location.search);
-        const bridgeUser = (params.get("username") || params.get("user") || DEFAULT_USER).replace(/^@/, "").trim();
-        const roomIdParam = (params.get("room") || DEFAULT_ROOM_ID).trim();
-        if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-          connectServerWebSocket(bridgeUser, roomIdParam);
-        }
-        syncRecentChatFromServer();
+        updateChat();
       }
     }
 
     function runChatDiagnosticsAndFix(bridgeUser, roomIdParam) {
       const idleSec = Math.round((Date.now() - state.lastChatReceivedAt) / 1000);
-      const wsOpen = Boolean(state.ws && state.ws.readyState === WebSocket.OPEN);
 
-      fetch("/api/diagnostics", { cache: "no-store" })
+      fetch(resolveApiUrl("/api/diagnostics"), { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .then((diag) => {
           if (!diag) {
-            if (!wsOpen || (state.chatHistory.length === 0 && idleSec > 12)) {
-              reportChatDiagnostic("Сервер не вернул диагностику /api/diagnostics. Пробуем переподключить WS и буфер.", true);
+            if (state.chatHistory.length === 0 && idleSec > 12) {
+              reportChatDiagnostic("diagnostics-unavailable", true);
             }
             return;
           }
 
           const roomEntries = Object.values(diag.rooms || {});
           const anyConnected = roomEntries.some((r) => r.connected);
-          const serverIssues = Array.isArray(diag.issues) ? diag.issues : [];
 
-          if (!wsOpen) {
-            reportChatDiagnostic(`WebSocket оверлея отключён. Запускаем повторное подключение к @${bridgeUser}...`, true);
-            return;
-          }
-
-          if (state.chatHistory.length === 0 && idleSec > 12) {
-            const detail = serverIssues.length > 0
-              ? serverIssues.join(" • ")
-              : `Подключено (${anyConnected ? "стрим активен" : "ожидание потока"}), но сообщений пока нет (${idleSec}с).`;
-            reportChatDiagnostic(`${detail} Выполняем авто-синхронизацию...`, !anyConnected);
-          } else if (!anyConnected && idleSec > 20) {
-            reportChatDiagnostic(`Поток TikTok для @${bridgeUser} не активен. Пробуем восстановить комнату...`, true);
+          if (!anyConnected && idleSec > 15) {
+            reportChatDiagnostic(`reconnect-${bridgeUser}-${roomIdParam || DEFAULT_ROOM_ID}`, true);
           }
         })
         .catch(() => {
           if (state.chatHistory.length === 0 && idleSec > 12) {
-            reportChatDiagnostic("Не удалось связаться с сервером для проверки статуса чата.", true);
+            reportChatDiagnostic("diagnostics-fetch-failed", true);
           }
         });
     }
 
-    function syncRecentChatFromServer() {
-      fetch(`/api/recent-chat?since=${state.lastChatSyncTs}`, { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (!data || !data.ok) return;
-          if (typeof data.now === "number" && data.now > state.lastChatSyncTs) {
-            state.lastChatSyncTs = data.now;
+    async function updateChat(targetUser = DEFAULT_USER, targetRoomId = DEFAULT_ROOM_ID) {
+      if (state.isPollingChat) return;
+      state.isPollingChat = true;
+
+      try {
+        const qs = new URLSearchParams({
+          after: String(state.lastMessageId || 0),
+          user: targetUser
+        });
+        if (targetRoomId) {
+          qs.set("room", targetRoomId);
+        }
+
+        const apiUrl = resolveApiUrl(`/api/chat/messages?${qs.toString()}`);
+        const response = await fetch(apiUrl, { cache: "no-store" }).catch(() => null);
+        if (!response || !response.ok) {
+          return;
+        }
+        const contentType = response.headers.get("content-type") || "";
+        const rawText = await response.text().catch(() => "");
+        if (!contentType.includes("application/json") && rawText.trim().startsWith("<")) {
+          return;
+        }
+
+        const data = JSON.parse(rawText);
+        if (!data || data.ok === false) {
+          return;
+        }
+
+        if (typeof data.lastId === "number" && data.lastId > state.lastMessageId && (!Array.isArray(data.messages) || data.messages.length === 0)) {
+          state.lastMessageId = data.lastId;
+        }
+
+        const messages = Array.isArray(data.messages) ? data.messages : [];
+        for (const message of messages) {
+          if (!message) continue;
+          const msgId = Number(message.id || 0);
+          processIncomingChat(
+            message.username || message.nickname || message.uniqueId || "Зритель",
+            message.comment || message.message || message.text || "",
+            message.avatar || message.profilePictureUrl || "",
+            msgId ? `http-msg-${msgId}` : ""
+          );
+          if (msgId > state.lastMessageId) {
+            state.lastMessageId = msgId;
           }
-          if (Array.isArray(data.messages)) {
-            data.messages.forEach((m) => {
-              if (m && typeof m.ts === "number" && m.ts > state.lastChatSyncTs) {
-                state.lastChatSyncTs = m.ts;
-              }
-              processIncomingChat(
-                m.nickname || m.uniqueId || "Зритель",
-                m.comment,
-                m.profilePictureUrl || "",
-                m.ts ? `${m.ts}::${m.nickname || ""}::${m.comment || ""}` : ""
-              );
-            });
-          }
-        })
-        .catch(() => {});
+        }
+      } catch (error) {
+        // Игнорируем сетевые ошибки при фоновом опросе в предпросмотре
+      } finally {
+        state.isPollingChat = false;
+      }
     }
 
     window.addEventListener("load", () => {
@@ -1086,30 +1024,28 @@
       });
 
       const bridgeUser = (params.get("username") || params.get("user") || DEFAULT_USER).replace(/^@/, "").trim();
-      const roomIdParam = (params.get("room") || "").trim();
+      const roomIdParam = (params.get("room") || DEFAULT_ROOM_ID).trim();
 
-      if (bridgeUser) {
-        fetch("/api/diagnostics", { cache: "no-store" })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((diag) => {
-            const liveRoomId = roomIdParam || diag?.runtimeDefaultRoomId || DEFAULT_ROOM_ID;
-            connectServerWebSocket(bridgeUser, liveRoomId);
-          })
-          .catch(() => {
-            connectServerWebSocket(bridgeUser, roomIdParam || DEFAULT_ROOM_ID);
-          });
+      if (bridgeUser && window.location.protocol !== "blob:") {
+        updateChat(bridgeUser, roomIdParam).catch(() => {});
+        if (state.chatPollTimer) {
+          clearInterval(state.chatPollTimer);
+        }
+        state.chatPollTimer = setInterval(() => {
+          updateChat(bridgeUser, roomIdParam).catch(() => {});
+        }, 700);
 
-        syncRecentChatFromServer();
-        setTimeout(() => runChatDiagnosticsAndFix(bridgeUser, roomIdParam || DEFAULT_ROOM_ID), 8000);
+        setTimeout(() => {
+          try {
+            runChatDiagnosticsAndFix(bridgeUser, roomIdParam);
+          } catch (e) {}
+        }, 8000);
 
         setInterval(() => {
-          const activeRoom = roomIdParam || DEFAULT_ROOM_ID;
-          if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-            connectServerWebSocket(bridgeUser, activeRoom);
-          }
-          syncRecentChatFromServer();
-          runChatDiagnosticsAndFix(bridgeUser, activeRoom);
-          fetch("/health", { cache: "no-store" }).catch(() => {});
+          try {
+            runChatDiagnosticsAndFix(bridgeUser, roomIdParam);
+          } catch (e) {}
+          fetch(resolveApiUrl("/health"), { cache: "no-store" }).catch(() => {});
         }, 5000);
       }
     });
