@@ -15,6 +15,10 @@ const activeRooms = new Map();
 // Очередь сообщений чата с монотонным уникальным ID
 const chatMessageQueue = [];
 let nextMessageId = 1;
+// Подписчики потока Server-Sent Events (SSE)
+const sseClients = new Set();
+// Учёт обработанных ID сообщений для защиты от повторного начисления очков
+const scoredMessageIds = new Set();
 // Room ID по умолчанию для текущего запуска
 let runtimeDefaultRoomId = DEFAULT_ROOM_ID;
 // Отметка времени последней авто-проверки комнаты
@@ -37,7 +41,7 @@ const gameState = {
 const diagnostics = {
   startedAt: Date.now(),
   totalChatEventsReceived: 0,
-  totalHttpPolls: 0,
+  totalSseDeliveries: 0,
   lastChatReceivedAt: null,
   lastChatPreview: null,
   lastError: null,
@@ -55,23 +59,20 @@ function recordError(source, err) {
 process.on("uncaughtException", (err) => {
   recordError("uncaughtException", err);
 });
-
-process.on("unhandledRejection", (reason) => {
-  recordError("unhandledRejection", reason);
-});
-
-app.use(express.json({ limit: "5mb" }));
-app.use(express.urlencoded({ extended: true }));
-app.use((req, res, next) => {
-  res.header("Access-Control-Allow-Origin", "*");
-  res.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
-  if (req.method === "OPTIONS") {
-    return res.sendStatus(204);
+function broadcastSseEvent(eventName, dataObj, eventId = null) {
+  const idPart = eventId !== null && eventId !== undefined ? `id: ${eventId}\n` : "";
+  const payload = `${idPart}event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`;
+  for (const client of Array.from(sseClients)) {
+    try {
+      client.res.write(payload);
+      if (eventName === "chat") {
+        diagnostics.totalSseDeliveries += 1;
+      }
+    } catch (e) {
+      sseClients.delete(client);
+    }
   }
-  next();
-});
-app.use(express.static(path.join(__dirname)));
+}
 
 // Регистрируем API-маршруты до catch-all SPA fallback, чтобы запросы /api/* не возвращали index.html
 function pushRecentChat(userKey, data) {
@@ -102,6 +103,8 @@ function pushRecentChat(userKey, data) {
   if (chatMessageQueue.length > 500) {
     chatMessageQueue.shift();
   }
+
+  broadcastSseEvent("chat", entry, id);
   return entry;
 }
 
@@ -123,8 +126,8 @@ function buildDiagnosticsReport() {
     }
   });
 
-  if (diagnostics.totalHttpPolls === 0) {
-    issues.push("Оверлей ещё не обращался к /api/chat/messages.");
+  if (sseClients.size === 0) {
+    issues.push("Нет активных SSE-подключений к /api/events от оверлея.");
   }
 
   const secSinceLastChat = diagnostics.lastChatReceivedAt
@@ -143,7 +146,8 @@ function buildDiagnosticsReport() {
 
   return {
     status: issues.length === 0 ? "ok" : "warning",
-    transport: "http-polling",
+    transport: "sse",
+    sseClientsCount: sseClients.size,
     defaultUser: DEFAULT_USERNAME,
     runtimeDefaultRoomId,
     game: gameState,
@@ -349,98 +353,58 @@ function ensureTikTokListener(username, presetRoomId = "") {
         };
 
         if (DEFAULT_API_KEY) {
-          options.apiKey = DEFAULT_API_KEY;
-        }
+// Поток событий Server-Sent Events (SSE) с поддержкой Last-Event-ID и heartbeat
+app.get("/api/events", (req, res) => {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no"
+  });
 
-        const tiktokLive = new ConnectorClass(cleanUser, options);
-        roomState.connection = tiktokLive;
+  const userFilter = (req.query.user || req.query.username || "")
+    .replace(/^@/, "")
+    .trim()
+    .toLowerCase();
 
-        tiktokLive
-          .connect(targetRoomId)
-          .then((connState) => {
-            roomState.connected = true;
-            roomState.lastError = null;
-            roomState.lastConnectedAt = Date.now();
-            const resolvedId = connState?.roomId || targetRoomId || "ok";
-            console.log(`✅ Успешно подключено к стриму @${cleanUser} (Room ID: ${resolvedId})`);
-          })
-          .catch((err) => {
-            roomState.connected = false;
-            const msg = err?.message || String(err);
-            roomState.lastError = msg;
-            recordError("tiktok.connect", msg);
-            console.error(`❌ Ошибка подключения к @${cleanUser}:`, msg);
-            roomState.retryTimer = setTimeout(connect, 10000);
-          });
+  const headerLastId = req.headers["last-event-id"];
+  const queryLastId = req.query.lastEventId || req.query.after || "0";
+  const resumeAfterId = parseInt(String(headerLastId || queryLastId || "0"), 10) || 0;
 
-        tiktokLive.on(WebcastEvent.CHAT || "chat", (data) => {
-          const uniqueId = data?.user?.uniqueId || data?.uniqueId || data?.common?.uniqueId || "user";
-          const nickname = data?.user?.nickname || data?.nickname || data?.common?.nickname || uniqueId;
-          const comment = data?.comment || data?.msgContent || data?.text || "";
-          const avatar =
-            data?.user?.profilePictureUrl ||
-            data?.profilePictureUrl ||
-            data?.user?.avatarThumb?.urlList?.[0] ||
-            "";
+  const client = { res, userFilter };
+  sseClients.add(client);
 
-          if (!String(comment).trim()) return;
+  res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, transport: "sse", latestMessageId: nextMessageId - 1 })}\n\n`);
 
-          console.log(`💬 [${cleanUser}] ${nickname}: ${comment}`);
+  // Восстанавливаем пропущенные события начиная с resumeAfterId
+  const missed = chatMessageQueue.filter((m) => {
+    if (resumeAfterId && m.id <= resumeAfterId) return false;
+    if (userFilter && m.user && m.user !== userFilter) return false;
+    return true;
+  });
 
-          const chatData = {
-            uniqueId,
-            nickname,
-            comment: String(comment).trim(),
-            profilePictureUrl: avatar
-          };
-          const queued = pushRecentChat(cleanUser, chatData);
-          console.log(`📥 Очередь чата #${queued.id} [${cleanUser}] ${nickname}: ${queued.comment}`);
-        });
+  for (const item of missed) {
+    res.write(`id: ${item.id}\nevent: chat\ndata: ${JSON.stringify(item)}\n\n`);
+    diagnostics.totalSseDeliveries += 1;
+  }
 
-        tiktokLive.on("rawData", (messageType, binary) => {
-          if (messageType === "WebcastChatMessage") {
-            diagnostics.lastChatReceivedAt = Date.now();
-          }
-        });
+  const heartbeatTimer = setInterval(() => {
+    try {
+      res.write(`: heartbeat ${Date.now()}\n\n`);
+    } catch (e) {
+      clearInterval(heartbeatTimer);
+      sseClients.delete(client);
+    }
+  }, 15000);
 
-        tiktokLive.on(ControlEvent.DISCONNECTED || "disconnected", () => {
-          roomState.connected = false;
-          roomState.lastError = "Соединение разорвано TikTok";
-          recordError("tiktok.disconnected", roomState.lastError);
-          console.log(`⚠️ Соединение с @${cleanUser} прервано. Переподключение через 5 сек...`);
-          roomState.retryTimer = setTimeout(connect, 5000);
-        });
+  req.on("close", () => {
+    clearInterval(heartbeatTimer);
+    sseClients.delete(client);
+  });
+});
 
-        tiktokLive.on(ControlEvent.STREAM_END || "streamEnd", () => {
-          roomState.connected = false;
-          roomState.lastError = "Стрим завершён или недоступен";
-          console.log(`⏹️ Стрим @${cleanUser} завершён. Ожидание нового эфира...`);
-          roomState.retryTimer = setTimeout(() => {
-            refreshRoomIdAutomatically(cleanUser).catch((err) => recordError("streamEnd-refresh", err));
-          }, 15000);
-        });
-
-        tiktokLive.on(ControlEvent.ERROR || "error", (err) => {
-          roomState.lastError = err?.message || String(err);
-          recordError("tiktok.error", err);
-          console.error(`Ошибка потока @${cleanUser}:`, err?.message || err);
-        });
-      })
-      .catch((loadErr) => {
-        roomState.connected = false;
-        roomState.lastError = loadErr?.message || String(loadErr);
-        recordError("tiktok.module", loadErr);
-        console.error("❌ Ошибка инициализации библиотеки:", roomState.lastError);
-        roomState.retryTimer = setTimeout(connect, 10000);
-      });
-  };
-
-  connect();
-}
-
-// Основной эндпоинт HTTP-опроса новых сообщений с уникальным ID
-app.get("/api/chat/messages", (req, res) => {
-  diagnostics.totalHttpPolls += 1;
+// История сообщений чата (для синхронизации при восстановлении соединения)
+app.get("/api/chat/history", (req, res) => {
   const after = parseInt(req.query.after || req.query.since || "0", 10) || 0;
   const userFilter = (req.query.user || req.query.username || "")
     .replace(/^@/, "")
@@ -464,6 +428,45 @@ app.get("/api/chat/messages", (req, res) => {
     after,
     latestMessageId,
     messages
+  });
+});
+
+// Проверка ответа игрока с защитой от повторного начисления очков по messageId
+app.post("/api/game/guess", (req, res) => {
+  const body = req.body || {};
+  const messageId = String(body.messageId || "").trim();
+  const playerName = String(body.playerName || "Зритель").trim() || "Зритель";
+  const points = Number(body.points) || 0;
+  const round = Number(body.round) || gameState.round;
+
+  if (messageId && scoredMessageIds.has(messageId)) {
+    return res.status(200).json({
+      ok: true,
+      alreadyScored: true,
+      game: gameState
+    });
+  }
+
+  if (messageId) {
+    scoredMessageIds.add(messageId);
+    if (scoredMessageIds.size > 3000) {
+      const first = scoredMessageIds.values().next().value;
+      scoredMessageIds.delete(first);
+    }
+  }
+
+  if (points > 0) {
+    gameState.round = round;
+    gameState.phase = "REVEAL";
+    gameState.winner = { name: playerName, points };
+    gameState.updatedAt = Date.now();
+    broadcastSseEvent("game", { game: gameState });
+  }
+
+  return res.status(200).json({
+    ok: true,
+    alreadyScored: false,
+    game: gameState
   });
 });
 
@@ -492,7 +495,8 @@ app.get("/api/status", (req, res) => {
 
   res.status(200).json({
     ok: true,
-    transport: "http-polling",
+    transport: "sse",
+    sseClientsCount: sseClients.size,
     username: requestedUser,
     roomId: activeForUser?.roomId || runtimeDefaultRoomId || "",
     connected: Boolean(activeForUser?.connected),
@@ -651,7 +655,7 @@ app.get("/health", (req, res) => {
   const report = buildDiagnosticsReport();
   res.status(200).json({
     status: "ok",
-    transport: "http-polling",
+    transport: "sse",
     healthStatus: report.status,
     defaultUser: DEFAULT_USERNAME,
     runtimeDefaultRoomId,
@@ -667,7 +671,7 @@ app.get("*", (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`🚀 Сервер запущен на порту ${PORT} (HTTP-опрос чата, аккаунт: @${DEFAULT_USERNAME})`);
+  console.log(`🚀 Сервер запущен на порту ${PORT} (SSE поток /api/events, аккаунт: @${DEFAULT_USERNAME})`);
   ensureTikTokListener(DEFAULT_USERNAME, runtimeDefaultRoomId);
   refreshRoomIdAutomatically(DEFAULT_USERNAME).catch((err) => recordError("startup-refresh", err));
 
