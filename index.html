@@ -576,7 +576,29 @@
       const liveDot = document.getElementById("live-dot");
       const sseBadge = document.getElementById("sse-badge");
 
+      const handleSsePayload = (event) => {
+        try {
+          console.log("[OVERLAY] MESSAGE RECEIVED", event.data);
+          const payload = JSON.parse(event.data || "{}");
+          const msgId = Number(payload.id || event.lastEventId) || 0;
+          if (!msgId) return;
+          if (msgId > 0 && msgId <= state.lastMessageId) return;
+          if (msgId > state.lastMessageId) {
+            state.lastMessageId = msgId;
+          }
+          processIncomingChat(
+            payload.nickname || payload.username || payload.uniqueId || "Зритель",
+            payload.comment || "",
+            payload.avatar || payload.profilePictureUrl || "",
+            msgId
+          );
+        } catch (e) {
+          console.error("[OVERLAY] SSE PARSE ERROR", e);
+        }
+      };
+
       es.onopen = () => {
+        console.log("[OVERLAY] SSE CONNECTED");
         if (liveDot) {
           liveDot.className = "w-2 h-2 rounded-full bg-emerald-400 inline-block";
         }
@@ -588,24 +610,11 @@
         updateChat(state.activeUsername, state.activeRoomId).catch(() => {});
       };
 
-      es.addEventListener("chat", (event) => {
-        try {
-          const payload = JSON.parse(event.data || "{}");
-          const msgId = Number(payload.id || event.lastEventId) || 0;
-          if (msgId > 0 && msgId <= state.lastMessageId) return;
-          if (msgId > state.lastMessageId) {
-            state.lastMessageId = msgId;
-          }
-          processIncomingChat(
-            payload.nickname || payload.username || payload.uniqueId || "Зритель",
-            payload.comment || "",
-            payload.avatar || payload.profilePictureUrl || "",
-            msgId
-          );
-        } catch (e) {}
-      });
+      es.addEventListener("chat", handleSsePayload);
+      es.addEventListener("chat.message", handleSsePayload);
 
-      es.onerror = () => {
+      es.onerror = (error) => {
+        console.error("[OVERLAY] SSE ERROR", error);
         if (liveDot) {
           liveDot.className = "w-2 h-2 rounded-full bg-amber-400 inline-block";
         }
