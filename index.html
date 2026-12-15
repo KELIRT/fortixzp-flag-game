@@ -777,8 +777,11 @@
         state.broadcastChannel = ch;
         ch.onmessage = (event) => {
           const payload = event.data;
-          if (payload && payload.type === "tiktok-chat" && payload.comment) {
-            processIncomingChat(payload.nickname || payload.uniqueId, payload.comment, payload.avatar);
+          if (!payload) return;
+          if (payload.type === "tiktok-chat" && payload.comment) {
+            processIncomingChat(payload.nickname || payload.uniqueId || payload.user, payload.comment, payload.avatar);
+          } else if (typeof payload === "string" && payload.trim()) {
+            processIncomingChat("Зритель", payload.trim());
           }
         };
       } catch (e) {}
@@ -944,8 +947,15 @@
 
       window.addEventListener("message", (event) => {
         const payload = event.data;
-        if (payload && payload.type === "tiktok-chat" && payload.comment) {
-          processIncomingChat(payload.nickname || payload.uniqueId, payload.comment, payload.avatar);
+        if (!payload) return;
+        if (payload.type === "tiktok-chat" && payload.comment) {
+          processIncomingChat(payload.nickname || payload.uniqueId || payload.user, payload.comment, payload.avatar);
+        } else if (payload.event === "chat" && payload.data) {
+          const d = payload.data;
+          const comment = d.comment || d.message || d.text;
+          if (comment) {
+            processIncomingChat(d.nickname || d.uniqueId || d.user?.nickname, comment, d.profilePictureUrl || d.user?.profilePictureUrl);
+          }
         }
       });
 
