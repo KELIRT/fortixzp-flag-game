@@ -370,6 +370,7 @@
       mainTimer: null,
       intermissionTimer: null,
       ws: null,
+      wsReconnectTimer: null,
       socketIo: null,
       broadcastChannel: null
     };
@@ -724,8 +725,15 @@
 
     function connectServerWebSocket(targetUser, targetRoomId) {
       try {
+        if (state.wsReconnectTimer) {
+          clearTimeout(state.wsReconnectTimer);
+          state.wsReconnectTimer = null;
+        }
         if (state.ws) {
-          try { state.ws.close(); } catch (e) {}
+          try {
+            state.ws.onclose = null;
+            state.ws.close();
+          } catch (e) {}
         }
         const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
         const qs = new URLSearchParams({ user: targetUser });
@@ -736,23 +744,45 @@
         ws.onmessage = (event) => {
           try {
             const msg = JSON.parse(event.data);
-            if (msg?.event === "chat" && msg.data) {
-              const d = msg.data;
-              processIncomingChat(
-                d.nickname || d.uniqueId,
-                d.comment || d.message || d.text,
-                d.profilePictureUrl || d.avatar
-              );
-            } else if (msg?.type === "tiktok-chat" && msg.comment) {
-              processIncomingChat(msg.nickname || msg.uniqueId || msg.user, msg.comment, msg.avatar);
-            } else if (msg?.comment || msg?.message || msg?.text) {
-              processIncomingChat(
-                msg.nickname || msg.uniqueId || msg.user,
-                msg.comment || msg.message || msg.text,
-                msg.profilePictureUrl || msg.avatar
-              );
-            }
+            if (!msg || typeof msg !== "object") return;
+
+            const candidateData = msg.data && typeof msg.data === "object" ? msg.data : msg;
+            const comment =
+              candidateData.comment ||
+              candidateData.message ||
+              candidateData.text ||
+              msg.comment ||
+              msg.message ||
+              msg.text ||
+              "";
+
+            if (!comment || msg.event === "system") return;
+
+            const userName =
+              candidateData.nickname ||
+              candidateData.uniqueId ||
+              candidateData.user?.nickname ||
+              candidateData.user?.uniqueId ||
+              msg.nickname ||
+              msg.uniqueId ||
+              msg.user ||
+              "Зритель";
+
+            const avatarUrl =
+              candidateData.profilePictureUrl ||
+              candidateData.avatar ||
+              candidateData.user?.profilePictureUrl ||
+              msg.avatar ||
+              "";
+
+            processIncomingChat(userName, comment, avatarUrl);
           } catch (e) {}
+        };
+
+        ws.onclose = () => {
+          state.wsReconnectTimer = setTimeout(() => {
+            connectServerWebSocket(targetUser, targetRoomId);
+          }, 3000);
         };
       } catch (e) {}
     }
@@ -899,6 +929,13 @@
             ...(bridgeToken ? { token: bridgeToken } : {})
           }
         });
+
+        setInterval(() => {
+          if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+            connectServerWebSocket(bridgeUser, roomIdParam);
+          }
+          fetch("/health", { cache: "no-store" }).catch(() => {});
+        }, 12000);
       }
     });
   </script>
