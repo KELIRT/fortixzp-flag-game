@@ -446,6 +446,14 @@ function ensureTikTokListener(username, explicitRoomId = "") {
           roomState.retryTimer = setTimeout(connect, 5000);
         });
 
+        tiktokLive.on(ControlEvent.STREAM_END || "streamEnd", () => {
+          roomState.connected = false;
+          console.log(`⏹️ Стрим @${cleanUser} завершён. Ожидание нового эфира...`);
+          roomState.retryTimer = setTimeout(() => {
+            refreshRoomIdAutomatically(cleanUser).catch(() => {});
+          }, 15000);
+        });
+
         tiktokLive.on(ControlEvent.ERROR || "error", (err) => {
           console.error(`Ошибка потока @${cleanUser}:`, err?.message || err);
         });
