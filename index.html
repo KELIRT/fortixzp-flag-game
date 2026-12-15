@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Угадай страну — Оверлей</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800;900&family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -871,59 +870,14 @@
         };
 
         ws.onclose = () => {
-          state.wsReconnectTimer = setTimeout(() => {
-            connectServerWebSocket(targetUser, targetRoomId);
-          }, 3000);
-        };
-      } catch (e) {}
-    }
+        state.wsReconnectTimer = setTimeout(() => {
+          connectServerWebSocket(targetUser, targetRoomId);
+        }, 3000);
+      };
+    } catch (e) {}
+  }
 
-    function connectSocketIO(sioUrl, options = {}) {
-      if (typeof io === "undefined") return;
-      try {
-        if (state.socketIo) {
-          try { state.socketIo.disconnect(); } catch (e) {}
-        }
-        const targetUser = options.username || DEFAULT_USER;
-        const socket = io(sioUrl, {
-          transports: ["websocket", "polling"],
-          query: options.query || undefined,
-          reconnection: true,
-          reconnectionDelay: 2000
-        });
-        state.socketIo = socket;
-
-        const handleChatEvent = (d) => {
-          if (!d) return;
-          const comment = d.comment || d.message || d.text || "";
-          if (!comment) return;
-          processIncomingChat(
-            d.nickname || d.uniqueId || d.user?.nickname || d.user?.uniqueId,
-            comment,
-            d.profilePictureUrl || d.user?.profilePictureUrl,
-            d.msgId || d.id || ""
-          );
-        };
-
-        socket.on("connect", () => {
-          socket.emit("setUniqueId", targetUser);
-          socket.emit("join", {
-            uniqueId: targetUser,
-            username: targetUser
-          });
-        });
-
-        socket.on("chat", handleChatEvent);
-        socket.on("chatMessage", handleChatEvent);
-        socket.on("tiktokMessage", (payload) => {
-          if (!payload) return;
-          if (payload.event === "chat") handleChatEvent(payload.data);
-          else if (payload.comment || payload.message || payload.text) handleChatEvent(payload);
-        });
-      } catch (e) {}
-    }
-
-    function launchConfetti() {
+  function launchConfetti() {
       const canvas = document.getElementById("confetti-canvas");
       const stage = document.getElementById("stream-stage");
       if (!canvas || !stage) return;
