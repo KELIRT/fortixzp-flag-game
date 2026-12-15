@@ -134,11 +134,15 @@ app.post("/api/set-room", (req, res) => {
 
   runtimeDefaultRoomId = match[1];
   const defaultKey = DEFAULT_USERNAME.toLowerCase();
-  const oldRoom = activeRooms.get(defaultKey);
-  if (oldRoom) {
-    clearTimeout(oldRoom.retryTimer);
-    try { oldRoom.connection?.disconnect(); } catch (e) {}
-    activeRooms.delete(defaultKey);
+
+  for (const [key, oldRoom] of activeRooms.entries()) {
+    if (key === defaultKey || key.startsWith(`${defaultKey}:`)) {
+      clearTimeout(oldRoom.retryTimer);
+      try {
+        oldRoom.connection?.disconnect();
+      } catch (e) {}
+      activeRooms.delete(key);
+    }
   }
 
   ensureTikTokListener(defaultKey, runtimeDefaultRoomId);
@@ -158,6 +162,11 @@ app.post("/api/chat", (req, res) => {
     .trim()
     .toLowerCase();
 
+  const roomKey =
+    targetUser === DEFAULT_USERNAME.toLowerCase() && runtimeDefaultRoomId
+      ? `${targetUser}:${runtimeDefaultRoomId}`
+      : targetUser;
+
   const chatPayload = {
     event: "chat",
     data: {
@@ -169,7 +178,7 @@ app.post("/api/chat", (req, res) => {
   };
 
   pushRecentChat(targetUser, chatPayload.data);
-  broadcastToRoom(targetUser, chatPayload);
+  broadcastToRoom(roomKey, chatPayload);
 
   res.json({ ok: true });
 });
@@ -181,6 +190,28 @@ app.get("/api/recent-chat", (req, res) => {
     ? recentChatMessages.filter((m) => m.ts > since)
     : recentChatMessages.slice(-30);
   res.json({ ok: true, messages: items.slice(-30), now: Date.now() });
+});
+
+// Быстрая проверка доставки сообщения в оверлей через браузер
+app.get("/api/test-chat", (req, res) => {
+  const nickname = String(req.query.user || "ТестЗритель").trim();
+  const comment = String(req.query.msg || "Украина").trim();
+  const targetUser = DEFAULT_USERNAME.toLowerCase();
+
+  const chatData = {
+    uniqueId: nickname,
+    nickname,
+    comment,
+    profilePictureUrl: ""
+  };
+
+  pushRecentChat(targetUser, chatData);
+  broadcastToRoom(targetUser, {
+    event: "chat",
+    data: chatData
+  });
+
+  res.json({ ok: true, sent: chatData, wsClients: wss.clients.size });
 });
 
 // Автоматический фоновый авто-поиск активного Room ID по юзернейму при старте и во время работы
@@ -299,7 +330,7 @@ function ensureTikTokListener(username, explicitRoomId = "") {
     explicitRoomId ||
     (cleanUser === DEFAULT_USERNAME.toLowerCase() ? runtimeDefaultRoomId : DEFAULT_ROOM_ID)
   ).trim();
-  const roomKey = cleanUser;
+  const roomKey = presetRoomId ? `${cleanUser}:${presetRoomId}` : cleanUser;
 
   if (!cleanUser) {
     return;
@@ -393,6 +424,8 @@ function ensureTikTokListener(username, explicitRoomId = "") {
 
           if (!comment) return;
 
+          console.log(`💬 [${cleanUser}] ${nickname}: ${comment}`);
+
           const chatData = {
             uniqueId,
             nickname,
@@ -433,10 +466,14 @@ wss.on("connection", (ws, req) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
     const targetUser = (url.searchParams.get("user") || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
-    const targetRoomId = (url.searchParams.get("room") || runtimeDefaultRoomId || DEFAULT_ROOM_ID).trim();
+    const requestedRoomId = (url.searchParams.get("room") || "").trim();
+    const targetRoomId =
+      requestedRoomId ||
+      (targetUser === DEFAULT_USERNAME.toLowerCase() ? runtimeDefaultRoomId : "");
+    const roomKey = targetRoomId ? `${targetUser}:${targetRoomId}` : targetUser;
 
     ws.userKey = targetUser;
-    ws.roomKey = targetUser;
+    ws.roomKey = roomKey;
 
     // Сразу отправляем свежий буфер сообщений новому клиенту
     const historySlice = recentChatMessages
