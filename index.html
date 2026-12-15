@@ -812,17 +812,6 @@
         });
         state.socketIo = socket;
 
-        socket.on("connect", () => {
-          showStatusOnce(`Мост активен • жду @${targetUser}`);
-          socket.emit("setUniqueId", targetUser, {
-            token: options.token || undefined
-          });
-        });
-
-        socket.on("connect_error", () => {
-          showStatusOnce("Мост чата недоступен, жду...");
-        });
-
         const handleChatEvent = (d) => {
           if (!d) return;
           const comment = d.comment || d.message || d.text || "";
@@ -834,10 +823,46 @@
           );
         };
 
+        socket.on("connect", () => {
+          showStatusOnce(`Мост подключён • @${targetUser}`);
+          socket.emit("setUniqueId", targetUser, {
+            token: options.token || undefined,
+            sessionId: options.token || undefined
+          });
+          socket.emit("join", {
+            uniqueId: targetUser,
+            username: targetUser,
+            token: options.token || undefined
+          });
+          if (options.token) {
+            socket.emit("auth", options.token);
+            socket.emit("token", options.token);
+          }
+        });
+
+        socket.on("connect_error", () => {
+          showStatusOnce("Ожидание моста чата...");
+        });
+
         socket.on("chat", handleChatEvent);
+        socket.on("chatMessage", handleChatEvent);
         socket.on("tiktokMessage", (payload) => {
-          if (payload && payload.event === "chat") {
+          if (!payload) return;
+          if (payload.event === "chat") {
             handleChatEvent(payload.data);
+          } else if (payload.comment || payload.message || payload.text) {
+            handleChatEvent(payload);
+          }
+        });
+
+        socket.onAny((eventName, ...args) => {
+          if (!eventName || typeof eventName !== "string") return;
+          const lower = eventName.toLowerCase();
+          if (lower.includes("chat") || lower.includes("comment") || lower.includes("message")) {
+            const first = args[0];
+            if (first && typeof first === "object") {
+              handleChatEvent(first.data && typeof first.data === "object" ? first.data : first);
+            }
           }
         });
 
