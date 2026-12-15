@@ -382,7 +382,10 @@
       socketIo: null,
       broadcastChannel: null,
       lastChatSyncTs: 0,
-      seenChatIds: new Set()
+      seenChatIds: new Set(),
+      lastChatReceivedAt: Date.now(),
+      lastErrorReport: "",
+      autoRepairCount: 0
     };
 
     function getFlagUrl(code) {
@@ -751,6 +754,8 @@
         : `${playerName.toLowerCase()}::${cleanComment.toLowerCase()}::${Math.floor(Date.now() / 1200)}`;
       if (state.seenChatIds.has(dedupKey)) return;
       state.seenChatIds.add(dedupKey);
+      state.lastChatReceivedAt = Date.now();
+      clearChatDiagnosticBanner();
       if (state.seenChatIds.size > 1000) {
         const firstKey = state.seenChatIds.values().next().value;
         state.seenChatIds.delete(firstKey);
@@ -870,58 +875,94 @@
         };
 
         ws.onclose = () => {
+        reportChatDiagnostic(`WebSocket закрыт (${targetUser}). Переподключаем...`, true);
         state.wsReconnectTimer = setTimeout(() => {
           connectServerWebSocket(targetUser, targetRoomId);
         }, 3000);
       };
-    } catch (e) {}
+
+      ws.onerror = () => {
+        reportChatDiagnostic(`Ошибка WebSocket-соединения с сервером (${window.location.host}).`, true);
+      };
+    } catch (e) {
+      reportChatDiagnostic(`Сбой инициализации WebSocket: ${e?.message || e}`, true);
+    }
   }
 
-  function launchConfetti() {
-      const canvas = document.getElementById("confetti-canvas");
-      const stage = document.getElementById("stream-stage");
-      if (!canvas || !stage) return;
-
-      canvas.width = stage.clientWidth;
-      canvas.height = stage.clientHeight;
-      const ctx = canvas.getContext("2d");
-
-      const colors = ["#ff9ce3", "#fface7", "#ffffff", "#ffd166", "#06d6a0"];
-      const particles = Array.from({ length: 65 }, () => ({
-        x: canvas.width / 2 + (Math.random() - 0.5) * 140,
-        y: canvas.height * 0.38,
-        vx: (Math.random() - 0.5) * 10,
-        vy: -Math.random() * 9 - 3,
-        size: Math.random() * 6 + 4,
-        color: colors[Math.floor(Math.random() * colors.length)],
-        rot: Math.random() * Math.PI * 2,
-        vRot: (Math.random() - 0.5) * 0.25
-      }));
-
-      let frame = 0;
-      function draw() {
-        frame += 1;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        particles.forEach((p) => {
-          p.x += p.vx;
-          p.y += p.vy;
-          p.vy += 0.28;
-          p.rot += p.vRot;
-
-          ctx.save();
-          ctx.translate(p.x, p.y);
-          ctx.rotate(p.rot);
-          ctx.fillStyle = p.color;
-          ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.65);
-          ctx.restore();
-        });
-        if (frame < 75) {
-          requestAnimationFrame(draw);
-        } else {
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-        }
+    function clearChatDiagnosticBanner() {
+      const banner = document.getElementById("chat-diag-banner");
+      if (banner) {
+        banner.remove();
       }
-      draw();
+      state.lastErrorReport = "";
+    }
+
+    function reportChatDiagnostic(message, tryAutoFix = false) {
+      const cleanMsg = String(message || "").trim();
+      if (!cleanMsg) return;
+      state.lastErrorReport = cleanMsg;
+
+      const list = document.getElementById("chat-list");
+      if (list) {
+        let banner = document.getElementById("chat-diag-banner");
+        if (!banner) {
+          banner = document.createElement("div");
+          banner.id = "chat-diag-banner";
+          banner.className = "rounded-xl px-2 py-1.5 text-[10px] leading-tight bg-rose-500/20 border border-rose-400/50 text-rose-100 shrink-0";
+          list.prepend(banner);
+        }
+        banner.innerHTML = `<div class="font-bold text-rose-200 mb-0.5">⚠️ Отчёт о чате:</div><div>${escapeHtml(cleanMsg)}</div>`;
+      }
+
+      if (tryAutoFix && state.autoRepairCount < 20) {
+        state.autoRepairCount += 1;
+        const params = new URLSearchParams(window.location.search);
+        const bridgeUser = (params.get("username") || params.get("user") || DEFAULT_USER).replace(/^@/, "").trim();
+        const roomIdParam = (params.get("room") || DEFAULT_ROOM_ID).trim();
+        if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+          connectServerWebSocket(bridgeUser, roomIdParam);
+        }
+        syncRecentChatFromServer();
+      }
+    }
+
+    function runChatDiagnosticsAndFix(bridgeUser, roomIdParam) {
+      const idleSec = Math.round((Date.now() - state.lastChatReceivedAt) / 1000);
+      const wsOpen = Boolean(state.ws && state.ws.readyState === WebSocket.OPEN);
+
+      fetch("/api/diagnostics", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((diag) => {
+          if (!diag) {
+            if (!wsOpen || (state.chatHistory.length === 0 && idleSec > 12)) {
+              reportChatDiagnostic("Сервер не вернул диагностику /api/diagnostics. Пробуем переподключить WS и буфер.", true);
+            }
+            return;
+          }
+
+          const roomEntries = Object.values(diag.rooms || {});
+          const anyConnected = roomEntries.some((r) => r.connected);
+          const serverIssues = Array.isArray(diag.issues) ? diag.issues : [];
+
+          if (!wsOpen) {
+            reportChatDiagnostic(`WebSocket оверлея отключён. Запускаем повторное подключение к @${bridgeUser}...`, true);
+            return;
+          }
+
+          if (state.chatHistory.length === 0 && idleSec > 12) {
+            const detail = serverIssues.length > 0
+              ? serverIssues.join(" • ")
+              : `Подключено (${anyConnected ? "стрим активен" : "ожидание потока"}), но сообщений пока нет (${idleSec}с).`;
+            reportChatDiagnostic(`${detail} Выполняем авто-синхронизацию...`, !anyConnected);
+          } else if (!anyConnected && idleSec > 20) {
+            reportChatDiagnostic(`Поток TikTok для @${bridgeUser} не активен. Пробуем восстановить комнату...`, true);
+          }
+        })
+        .catch(() => {
+          if (state.chatHistory.length === 0 && idleSec > 12) {
+            reportChatDiagnostic("Не удалось связаться с сервером для проверки статуса чата.", true);
+          }
+        });
     }
 
     function syncRecentChatFromServer() {
@@ -990,14 +1031,16 @@
       if (bridgeUser) {
         connectServerWebSocket(bridgeUser, roomIdParam);
         syncRecentChatFromServer();
+        setTimeout(() => runChatDiagnosticsAndFix(bridgeUser, roomIdParam), 8000);
 
         setInterval(() => {
           if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
             connectServerWebSocket(bridgeUser, roomIdParam);
           }
           syncRecentChatFromServer();
+          runChatDiagnosticsAndFix(bridgeUser, roomIdParam);
           fetch("/health", { cache: "no-store" }).catch(() => {});
-        }, 4000);
+        }, 5000);
       }
     });
   </script>
