@@ -1,11 +1,24 @@
-// ... existing code ...
+const path = require("path");
+const http = require("http");
+const express = require("express");
+const { WebSocketServer, WebSocket } = require("ws");
+
+const PORT = parseInt(process.env.PORT || "10000", 10);
+const DEFAULT_USERNAME = (process.env.TIKTOK_USERNAME || "fortixzp").replace(/^@/, "").trim();
+const DEFAULT_ROOM_ID = (process.env.ROOM_ID || "7719534990010157876").trim();
+const DEFAULT_API_KEY = (process.env.EULER_API_KEY || process.env.TIKTOK_API_KEY || "").trim();
+
+const app = express();
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server });
+
 // Активные подключения к комнатам TikTok
 const activeRooms = new Map();
 // Буфер последних сообщений чата для проверки и синхронизации
 const recentChatMessages = [];
-// Room ID, заданный через панель /set-room или /api/chat
+// Room ID по умолчанию для текущего запуска
 let runtimeDefaultRoomId = DEFAULT_ROOM_ID;
-// Отметка времени последнего успешного подключения к комнате
+// Отметка времени последней авто-проверки комнаты
 let lastRoomCheckTs = 0;
 // Метрики для диагностики доставки сообщений и ошибок
 const diagnostics = {
@@ -23,10 +36,21 @@ function recordError(source, err) {
   const message = err?.message || String(err || "Неизвестная ошибка");
   diagnostics.lastError = `[${source}] ${message}`;
   diagnostics.lastErrorAt = Date.now();
+  console.error(`❌ ${diagnostics.lastError}`);
 }
 
+process.on("uncaughtException", (err) => {
+  recordError("uncaughtException", err);
+});
+
+process.on("unhandledRejection", (reason) => {
+  recordError("unhandledRejection", reason);
+});
+
 app.use(express.json({ limit: "5mb" }));
-// ... existing code ...
+app.use(express.urlencoded({ extended: true }));
+app.use(express.static(path.join(__dirname)));
+
 function pushRecentChat(userKey, data) {
   diagnostics.totalChatEventsReceived += 1;
   diagnostics.lastChatReceivedAt = Date.now();
@@ -117,18 +141,104 @@ function buildDiagnosticsReport() {
   };
 }
 
+let tiktokModulePromise = null;
+
+async function getTikTokModule() {
+  if (!tiktokModulePromise) {
+    tiktokModulePromise = import("tiktok-live-connector")
+      .then((mod) => {
+        const ConnectorClass =
+          mod.TikTokLiveConnection ||
+          mod.WebcastPushConnection ||
+          mod.default?.TikTokLiveConnection ||
+          mod.default?.WebcastPushConnection ||
+          mod.default;
+        const WebcastEvent = mod.WebcastEvent || mod.default?.WebcastEvent || { CHAT: "chat" };
+        const ControlEvent = mod.ControlEvent || mod.default?.ControlEvent || {
+          DISCONNECTED: "disconnected",
+          STREAM_END: "streamEnd",
+          ERROR: "error"
+        };
+        if (!ConnectorClass) {
+          throw new Error("Не удалось найти класс подключения в tiktok-live-connector");
+        }
+        return { ConnectorClass, WebcastEvent, ControlEvent };
+      })
+      .catch((err) => {
+        tiktokModulePromise = null;
+        throw err;
+      });
+  }
+  return tiktokModulePromise;
+}
+
+// Автоматический поиск активного Room ID по нику пользователя
+async function resolveRoomIdByUsername(username) {
+  const cleanUser = String(username || "").replace(/^@/, "").trim();
+  if (!cleanUser) return "";
+
+  try {
+    const res = await fetch(`https://www.tiktok.com/@${encodeURIComponent(cleanUser)}/live`, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7"
+      }
+    });
+    const html = await res.text();
+    const patterns = [
+      /"roomId"\s*:\s*"(\d{10,25})"/,
+      /room_id=(\d{10,25})/,
+      /"room_id"\s*:\s*"?(\d{10,25})"?/
+    ];
+    for (const re of patterns) {
+      const match = html.match(re);
+      if (match && match[1]) {
+        return match[1];
+      }
+    }
+  } catch (e) {
+    recordError("resolveRoomId", e);
+  }
+  return "";
+}
+
+async function refreshRoomIdAutomatically(username = DEFAULT_USERNAME) {
+  const cleanUser = String(username || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
+  const existingKey = runtimeDefaultRoomId ? `${cleanUser}:${runtimeDefaultRoomId}` : cleanUser;
+  const existing = activeRooms.get(existingKey) || activeRooms.get(cleanUser);
+  if (existing && existing.connected) {
+    return existing.currentRoomId || runtimeDefaultRoomId;
+  }
+
+  const foundRoomId = await resolveRoomIdByUsername(cleanUser);
+  if (foundRoomId) {
+    runtimeDefaultRoomId = foundRoomId;
+    ensureTikTokListener(cleanUser, foundRoomId);
+    return foundRoomId;
+  }
+
+  if (runtimeDefaultRoomId) {
+    ensureTikTokListener(cleanUser, runtimeDefaultRoomId);
+  }
+  return runtimeDefaultRoomId;
+}
+
 // Автоматическая попытка восстановления подключения при зависании или ошибке
 async function attemptAutoHeal(reason = "diagnostic-check") {
   diagnostics.autoHealAttempts += 1;
   const cleanUser = DEFAULT_USERNAME.toLowerCase();
-  const existing = activeRooms.get(cleanUser);
+  const existingKey = runtimeDefaultRoomId ? `${cleanUser}:${runtimeDefaultRoomId}` : cleanUser;
+  const existing = activeRooms.get(existingKey) || activeRooms.get(cleanUser);
   const hasRoomId = Boolean(existing?.currentRoomId || runtimeDefaultRoomId || DEFAULT_ROOM_ID);
 
   if (!existing || !existing.connected || !hasRoomId) {
-    if (existing) {
-      clearTimeout(existing.retryTimer);
-      try { existing.connection?.disconnect(); } catch (e) {}
-      activeRooms.delete(cleanUser);
+    for (const [key, room] of activeRooms.entries()) {
+      if (key === cleanUser || key.startsWith(`${cleanUser}:`)) {
+        clearTimeout(room.retryTimer);
+        try { room.connection?.disconnect(); } catch (e) {}
+        activeRooms.delete(key);
+      }
     }
     await refreshRoomIdAutomatically(cleanUser);
     ensureTikTokListener(cleanUser, runtimeDefaultRoomId || DEFAULT_ROOM_ID);
@@ -140,35 +250,15 @@ async function attemptAutoHeal(reason = "diagnostic-check") {
   };
 }
 
-app.get("/api/diagnostics", async (req, res) => {
-  if (req.query.heal === "1") {
-    await attemptAutoHeal("manual-diagnostics");
-  }
-  res.status(200).json(buildDiagnosticsReport());
-});
+function ensureTikTokListener(username, presetRoomId = "") {
+  const cleanUser = String(username || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
+  if (!cleanUser) return;
 
-// Проверка состояния сервера
-app.get("/health", (req, res) => {
-  const now = Date.now();
-  if (now - lastRoomCheckTs > 25000) {
-    lastRoomCheckTs = now;
-    refreshRoomIdAutomatically(DEFAULT_USERNAME).catch((err) => recordError("health-refresh", err));
+  const roomKey = presetRoomId ? `${cleanUser}:${presetRoomId}` : cleanUser;
+  if (activeRooms.has(roomKey)) {
+    return;
   }
 
-  const report = buildDiagnosticsReport();
-  res.status(200).json({
-    status: "ok",
-    healthStatus: report.status,
-    defaultUser: DEFAULT_USERNAME,
-    runtimeDefaultRoomId,
-    clients: wss.clients.size,
-    rooms: report.rooms,
-    issues: report.issues,
-    diagnostics: report.diagnostics
-  });
-});
-
-// ... existing code ...
   const roomState = {
     connection: null,
     retryTimer: null,
@@ -220,11 +310,11 @@ app.get("/health", (req, res) => {
 
         tiktokLive
           .connect(targetRoomId)
-          .then((state) => {
+          .then((connState) => {
             roomState.connected = true;
             roomState.lastError = null;
             roomState.lastConnectedAt = Date.now();
-            const resolvedId = state?.roomId || targetRoomId || "ok";
+            const resolvedId = connState?.roomId || targetRoomId || "ok";
             console.log(`✅ Успешно подключено к стриму @${cleanUser} (Room ID: ${resolvedId})`);
             broadcastToRoom(roomKey, {
               event: "system",
@@ -317,7 +407,6 @@ wss.on("connection", (ws, req) => {
     ws.userKey = targetUser;
     ws.roomKey = roomKey;
 
-    // Сразу отправляем свежий буфер сообщений новому клиенту
     const historySlice = recentChatMessages
       .filter((m) => !m.user || m.user === targetUser)
       .slice(-30);
@@ -347,6 +436,107 @@ wss.on("connection", (ws, req) => {
     ws.userKey = DEFAULT_USERNAME.toLowerCase();
     ws.roomKey = DEFAULT_USERNAME.toLowerCase();
   }
+});
+
+// Эндпоинт для внешнего моста / тестирования чата
+app.post("/api/chat", (req, res) => {
+  const body = req.body || {};
+  const targetUser = (body.username || body.user || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
+  const comment = String(body.comment || body.message || body.text || "").trim();
+  const nickname = String(body.nickname || body.uniqueId || body.user || "Зритель").trim();
+  const avatar = String(body.profilePictureUrl || body.avatar || "").trim();
+
+  if (!comment) {
+    return res.status(400).json({ ok: false, error: "Пустое сообщение" });
+  }
+
+  const chatData = {
+    uniqueId: nickname,
+    nickname,
+    comment,
+    profilePictureUrl: avatar
+  };
+  pushRecentChat(targetUser, chatData);
+
+  const roomKey =
+    targetUser === DEFAULT_USERNAME.toLowerCase() && runtimeDefaultRoomId
+      ? `${targetUser}:${runtimeDefaultRoomId}`
+      : targetUser;
+
+  broadcastToRoom(roomKey, {
+    event: "chat",
+    data: chatData
+  });
+
+  return res.status(200).json({ ok: true, sentTo: roomKey });
+});
+
+app.get("/api/test-chat", (req, res) => {
+  const targetUser = (req.query.user || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
+  const comment = String(req.query.msg || req.query.comment || "Украина").trim();
+  const nickname = String(req.query.nick || req.query.user || "ТестЗритель").trim();
+
+  const chatData = {
+    uniqueId: nickname,
+    nickname,
+    comment,
+    profilePictureUrl: ""
+  };
+  pushRecentChat(targetUser, chatData);
+
+  const roomKey =
+    targetUser === DEFAULT_USERNAME.toLowerCase() && runtimeDefaultRoomId
+      ? `${targetUser}:${runtimeDefaultRoomId}`
+      : targetUser;
+
+  broadcastToRoom(roomKey, {
+    event: "chat",
+    data: chatData
+  });
+
+  res.status(200).json({ ok: true, sentTo: roomKey, message: chatData });
+});
+
+app.get("/api/recent-chat", (req, res) => {
+  const since = parseInt(req.query.since || "0", 10) || 0;
+  const userFilter = (req.query.user || "").replace(/^@/, "").trim().toLowerCase();
+  const messages = recentChatMessages.filter((m) => {
+    if (since && m.ts <= since) return false;
+    if (userFilter && m.user && m.user !== userFilter) return false;
+    return true;
+  });
+  res.status(200).json({ ok: true, now: Date.now(), messages });
+});
+
+app.get("/api/diagnostics", async (req, res) => {
+  if (req.query.heal === "1") {
+    await attemptAutoHeal("manual-diagnostics");
+  }
+  res.status(200).json(buildDiagnosticsReport());
+});
+
+app.get("/health", (req, res) => {
+  const now = Date.now();
+  if (now - lastRoomCheckTs > 25000) {
+    lastRoomCheckTs = now;
+    refreshRoomIdAutomatically(DEFAULT_USERNAME).catch((err) => recordError("health-refresh", err));
+  }
+
+  const report = buildDiagnosticsReport();
+  res.status(200).json({
+    status: "ok",
+    healthStatus: report.status,
+    defaultUser: DEFAULT_USERNAME,
+    runtimeDefaultRoomId,
+    clients: wss.clients.size,
+    rooms: report.rooms,
+    issues: report.issues,
+    diagnostics: report.diagnostics
+  });
+});
+
+app.get("*", (req, res) => {
+  res.sendFile(path.join(__dirname, "index.html"));
 });
 
 server.listen(PORT, () => {
