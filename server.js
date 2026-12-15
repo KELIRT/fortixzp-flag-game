@@ -6,6 +6,7 @@ const PORT = parseInt(process.env.PORT || "10000", 10);
 const DEFAULT_USERNAME = (process.env.TIKTOK_USERNAME || "fortixzp").replace(/^@/, "").trim();
 const DEFAULT_ROOM_ID = (process.env.ROOM_ID || "7719534990010157876").trim();
 const DEFAULT_API_KEY = (process.env.EULER_API_KEY || process.env.TIKTOK_API_KEY || "").trim();
+const DEBUG_TOKEN = (process.env.DEBUG_TOKEN || "").trim();
 
 const app = express();
 const server = http.createServer(app);
@@ -78,7 +79,7 @@ function broadcastSseEvent(eventName, dataObj, eventId = null) {
   for (const client of Array.from(sseClients)) {
     try {
       client.res.write(payload);
-      if (eventName === "chat") {
+      if (eventName === "chat" || eventName === "chat.message") {
         diagnostics.totalSseDeliveries += 1;
       }
     } catch (e) {
@@ -109,6 +110,7 @@ function pushRecentChat(userKey, data) {
     comment: data.comment || "",
     avatar: data.profilePictureUrl || data.avatar || "",
     profilePictureUrl: data.profilePictureUrl || data.avatar || "",
+    source: data.source || "tiktok",
     ts: Date.now()
   };
 
@@ -118,6 +120,7 @@ function pushRecentChat(userKey, data) {
   }
 
   broadcastSseEvent("chat", entry, id);
+  broadcastSseEvent("chat.message", entry, id);
   console.log(`💬 [chat #${id}] @${userKey} -> ${entry.nickname}: ${entry.comment} (SSE клиентов: ${sseClients.size})`);
   return entry;
 }
@@ -769,6 +772,37 @@ app.post("/api/chat", (req, res) => {
   return res.status(200).json({ ok: true, id: queued.id, message: queued });
 });
 
+// Диагностический эндпоинт для проверки доставки сообщения через SSE в оверлей
+app.post("/api/debug/push", (req, res) => {
+  if (DEBUG_TOKEN) {
+    const headerToken = String(req.headers["x-debug-token"] || "").trim();
+    if (headerToken !== DEBUG_TOKEN) {
+      return res.status(401).json({ ok: false, error: "Неверный x-debug-token" });
+    }
+  }
+
+  const body = req.body || {};
+  const username = String(body.username || "TEST_USER").trim() || "TEST_USER";
+  const comment = String(body.comment || "Украина").trim() || "Украина";
+  const targetUser = (body.user || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
+
+  const queued = pushRecentChat(targetUser, {
+    uniqueId: username,
+    nickname: username,
+    comment,
+    avatar: String(body.avatar || "").trim(),
+    source: "debug"
+  });
+
+  return res.status(200).json({
+    success: true,
+    ok: true,
+    id: queued.id,
+    sseClients: sseClients.size,
+    message: queued
+  });
+});
+
 app.get("/api/test-chat", (req, res) => {
   const targetUser = (req.query.user || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
   const comment = String(req.query.msg || req.query.comment || "Украина").trim();
@@ -816,6 +850,8 @@ app.get("/health", (req, res) => {
     status: "ok",
     transport: "sse",
     healthStatus: report.status,
+    sseClients: sseClients.size,
+    totalChatMessages: diagnostics.totalChatEventsReceived,
     defaultUser: DEFAULT_USERNAME,
     runtimeDefaultRoomId,
     latestMessageId: nextMessageId - 1,
