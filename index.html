@@ -890,12 +890,13 @@
               candidateData.comment ||
               candidateData.message ||
               candidateData.text ||
+              candidateData.msgContent ||
               msg.comment ||
               msg.message ||
               msg.text ||
               "";
 
-            if (!comment || msg.event === "system") return;
+            if (!String(comment).trim() || msg.event === "system") return;
 
             const userName =
               candidateData.nickname ||
@@ -915,7 +916,7 @@
               "";
 
             const eventId = candidateData.msgId || candidateData.id || msg.id || "";
-            processIncomingChat(userName, comment, avatarUrl, eventId);
+            processIncomingChat(userName, String(comment).trim(), avatarUrl, eventId);
           } catch (e) {}
         };
 
@@ -1069,20 +1070,45 @@
         }
       });
 
+      window.addEventListener("storage", (event) => {
+        if (event.key !== "fortixzp_flag_chat_msg" || !event.newValue) return;
+        try {
+          const payload = JSON.parse(event.newValue);
+          if (payload && payload.comment) {
+            processIncomingChat(
+              payload.nickname || payload.uniqueId || payload.user,
+              payload.comment,
+              payload.avatar,
+              payload.msgId || ""
+            );
+          }
+        } catch (e) {}
+      });
+
       const bridgeUser = (params.get("username") || params.get("user") || DEFAULT_USER).replace(/^@/, "").trim();
-      const roomIdParam = (params.get("room") || DEFAULT_ROOM_ID).trim();
+      const roomIdParam = (params.get("room") || "").trim();
 
       if (bridgeUser) {
-        connectServerWebSocket(bridgeUser, roomIdParam);
+        fetch("/api/diagnostics", { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((diag) => {
+            const liveRoomId = roomIdParam || diag?.runtimeDefaultRoomId || DEFAULT_ROOM_ID;
+            connectServerWebSocket(bridgeUser, liveRoomId);
+          })
+          .catch(() => {
+            connectServerWebSocket(bridgeUser, roomIdParam || DEFAULT_ROOM_ID);
+          });
+
         syncRecentChatFromServer();
-        setTimeout(() => runChatDiagnosticsAndFix(bridgeUser, roomIdParam), 8000);
+        setTimeout(() => runChatDiagnosticsAndFix(bridgeUser, roomIdParam || DEFAULT_ROOM_ID), 8000);
 
         setInterval(() => {
+          const activeRoom = roomIdParam || DEFAULT_ROOM_ID;
           if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-            connectServerWebSocket(bridgeUser, roomIdParam);
+            connectServerWebSocket(bridgeUser, activeRoom);
           }
           syncRecentChatFromServer();
-          runChatDiagnosticsAndFix(bridgeUser, roomIdParam);
+          runChatDiagnosticsAndFix(bridgeUser, activeRoom);
           fetch("/health", { cache: "no-store" }).catch(() => {});
         }, 5000);
       }
