@@ -92,14 +92,15 @@
       color: #26051f;
       font-family: 'Montserrat', sans-serif;
       font-weight: 900;
-      border-radius: 9px;
+      border-radius: 50%;
       box-shadow: 0 3px 0 #b84d98, 0 5px 12px rgba(0, 0, 0, 0.35);
       transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.3s ease;
       display: flex;
       align-items: center;
       justify-content: center;
-      flex: 0 1 auto;
+      flex: 0 0 auto;
       min-width: 0;
+      aspect-ratio: 1 / 1;
       line-height: 1;
     }
 
@@ -381,7 +382,8 @@
       activeUsers: new Set(),
       mainTimer: null,
       intermissionTimer: null,
-      socketIo: null
+      socketIo: null,
+      lastSystemMsg: ""
     };
 
     function normalizeText(str) {
@@ -554,10 +556,9 @@
       const maxTileWidth = Math.floor((availableWidth - gapPx * (longestWordLen - 1)) / longestWordLen);
 
       const tileWidth = Math.max(16, Math.min(34, maxTileWidth));
-      const tileHeight = Math.round(tileWidth * 1.24);
-      const fontSize = Math.max(10, Math.min(18, Math.floor(tileWidth * 0.56)));
-      const radius = tileWidth <= 22 ? 6 : 9;
-      const tileStyle = `width:${tileWidth}px;height:${tileHeight}px;font-size:${fontSize}px;border-radius:${radius}px;`;
+      const tileHeight = tileWidth;
+      const fontSize = Math.max(10, Math.min(17, Math.floor(tileWidth * 0.52)));
+      const tileStyle = `width:${tileWidth}px;height:${tileHeight}px;font-size:${fontSize}px;border-radius:50%;`;
 
       let globalIdx = 0;
       words.forEach((wordPart, wIdx) => {
@@ -774,12 +775,18 @@
       try {
         const socket = io(sioUrl, {
           transports: ["websocket", "polling"],
-          query: options.query || undefined
+          query: options.query || undefined,
+          reconnection: true,
+          reconnectionDelay: 2000
         });
         state.socketIo = socket;
 
         socket.on("connect", () => {
-          appendChatMessage("Система", `Чат @${options.username || DEFAULT_BRIDGE_USER} подключён`, getAvatarUrl("S"), false);
+          const msg = `Чат @${options.username || DEFAULT_BRIDGE_USER} подключён`;
+          if (state.lastSystemMsg !== msg) {
+            state.lastSystemMsg = msg;
+            appendChatMessage("Система", msg, getAvatarUrl("S"), false);
+          }
           socket.emit("setUniqueId", options.username || DEFAULT_BRIDGE_USER, {
             token: options.token || undefined
           });
@@ -795,11 +802,19 @@
         });
 
         socket.on("tiktokConnected", () => {
-          appendChatMessage("Система", `Стрим @${options.username || DEFAULT_BRIDGE_USER} в эфире`, getAvatarUrl("S"), false);
+          const msg = `Стрим @${options.username || DEFAULT_BRIDGE_USER} в эфире`;
+          if (state.lastSystemMsg !== msg) {
+            state.lastSystemMsg = msg;
+            appendChatMessage("Система", msg, getAvatarUrl("S"), false);
+          }
         });
 
         socket.on("streamEnd", () => {
-          appendChatMessage("Система", "Стрим завершён", getAvatarUrl("S"), false);
+          const msg = "Стрим завершён";
+          if (state.lastSystemMsg !== msg) {
+            state.lastSystemMsg = msg;
+            appendChatMessage("Система", msg, getAvatarUrl("S"), false);
+          }
         });
       } catch (e) {}
     }
@@ -862,6 +877,13 @@
       startNewRound();
 
       document.addEventListener("pointerdown", () => sound.init(), { once: true });
+
+      window.addEventListener("message", (event) => {
+        const payload = event.data;
+        if (payload && payload.type === "tiktok-chat" && payload.comment) {
+          processIncomingChat(payload.nickname || payload.uniqueId, payload.comment, payload.avatar);
+        }
+      });
 
       const sioHost = params.get("sio") || "https://tiktok-chat-reader.zerody.one";
       const bridgeUser = (params.get("username") || params.get("user") || DEFAULT_BRIDGE_USER).replace(/^@/, "").trim();
