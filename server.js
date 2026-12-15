@@ -55,10 +55,86 @@ const wss = new WebSocket.Server({ server });
 
 // Активные подключения к комнатам TikTok (ключ = никнейм)
 const activeRooms = new Map();
+// Глобальный Room ID, заданный через панель /set-room (чтобы не менять ссылку в TikTok Live Studio)
+let runtimeDefaultRoomId = DEFAULT_ROOM_ID;
+
+app.use(express.json({ limit: "5mb" }));
 
 // Раздаём index.html как полноценный сайт
 app.get("/", (req, res) => {
   res.sendFile(path.join(__dirname, "index.html"));
+});
+
+// Удобная страница для привязки текущего эфира в 1 клик (без смены ссылки в OBS / TikTok Live Studio)
+app.get("/set-room", (req, res) => {
+  res.send(`<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Привязка эфира @${DEFAULT_USERNAME}</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #1b0517; color: #fff; display: flex; justify-content: center; padding: 30px 16px; }
+    .box { max-width: 520px; width: 100%; background: #2d0b27; border: 1px solid #ff9ce355; border-radius: 20px; padding: 24px; }
+    h2 { margin-top: 0; color: #ff9ce3; }
+    p { font-size: 14px; line-height: 1.5; color: #e5cfe0; }
+    textarea, input { width: 100%; box-sizing: border-box; background: #160412; border: 1px solid #ff9ce366; color: #fff; border-radius: 12px; padding: 12px; font-size: 14px; margin: 10px 0; }
+    button { width: 100%; background: #ff9ce3; color: #26051f; font-weight: 800; border: none; border-radius: 12px; padding: 14px; font-size: 15px; cursor: pointer; }
+    .status { margin-top: 14px; font-weight: 700; color: #6ee7b7; }
+    code { background: #160412; padding: 2px 6px; border-radius: 6px; color: #ff9ce3; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2>Подключение чата @${DEFAULT_USERNAME}</h2>
+    <p>1. Открой в соседней вкладке браузера:<br>
+       <code>view-source:https://www.tiktok.com/@${DEFAULT_USERNAME}/live</code></p>
+    <p>2. Нажми <b>Ctrl + A</b> (выделить всё), затем <b>Ctrl + C</b> (скопировать) и вставь сюда (или впиши 19-значный <b>room_id</b>):</p>
+    <textarea id="raw" rows="5" placeholder="Вставь сюда код страницы или номер room_id..."></textarea>
+    <button onclick="applyRoom()">Подключить чат к оверлею</button>
+    <div id="msg" class="status"></div>
+  </div>
+  <script>
+    async function applyRoom() {
+      const raw = document.getElementById('raw').value;
+      const res = await fetch('/api/set-room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ raw })
+      });
+      const data = await res.json();
+      const msgEl = document.getElementById('msg');
+      if (data.ok) {
+        msgEl.style.color = '#6ee7b7';
+        msgEl.textContent = '✅ Готово! Room ID ' + data.roomId + ' подключён. Оверлей https://' + location.host + ' уже читает чат!';
+      } else {
+        msgEl.style.color = '#fda4af';
+        msgEl.textContent = '❌ ' + data.error;
+      }
+    }
+  </script>
+</body>
+</html>`);
+});
+
+app.post("/api/set-room", (req, res) => {
+  const raw = String(req.body?.raw || "");
+  const match = raw.match(/"room_id"\s*:\s*"(\d{15,22})"/) ||
+                raw.match(/room_id=(\d{15,22})/) ||
+                raw.match(/(\d{18,21})/);
+  if (!match) {
+    return res.json({ ok: false, error: "Не удалось найти 19-значный room_id в тексте." });
+  }
+  runtimeDefaultRoomId = match[1];
+  const defaultKey = DEFAULT_USERNAME.toLowerCase();
+  const oldRoom = activeRooms.get(defaultKey);
+  if (oldRoom) {
+    clearTimeout(oldRoom.retryTimer);
+    try { oldRoom.connection?.disconnect(); } catch (e) {}
+    activeRooms.delete(defaultKey);
+  }
+  ensureTikTokListener(defaultKey, runtimeDefaultRoomId);
+  res.json({ ok: true, roomId: runtimeDefaultRoomId });
 });
 
 // Проверка работоспособности и статуса подключения к TikTok
@@ -67,7 +143,7 @@ app.get("/health", (req, res) => {
   activeRooms.forEach((val, key) => {
     rooms[key] = { connected: val.connected, lastError: val.lastError };
   });
-  res.status(200).json({ status: "ok", defaultUser: DEFAULT_USERNAME, rooms });
+  res.status(200).json({ status: "ok", defaultUser: DEFAULT_USERNAME, runtimeDefaultRoomId, rooms });
 });
 
 // Рассылка сообщений только тем окнам оверлея, которые смотрят нужный никнейм
@@ -83,8 +159,8 @@ function broadcastToRoom(roomKey, payload) {
 // Подключение к живому чату TikTok по никнейму или прямому roomId
 function ensureTikTokListener(username, explicitRoomId = "") {
   const cleanUser = (username || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
-  const cleanRoomId = (explicitRoomId || (cleanUser === DEFAULT_USERNAME.toLowerCase() ? DEFAULT_ROOM_ID : "")).trim();
-  const roomKey = cleanRoomId ? `${cleanUser}:${cleanRoomId}` : cleanUser;
+  const cleanRoomId = (explicitRoomId || (cleanUser === DEFAULT_USERNAME.toLowerCase() ? runtimeDefaultRoomId : "")).trim();
+  const roomKey = explicitRoomId ? `${cleanUser}:${cleanRoomId}` : cleanUser;
 
   if (!cleanUser || activeRooms.has(roomKey)) return;
 
@@ -207,7 +283,7 @@ wss.on("connection", (ws, req) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
     const targetUser = (url.searchParams.get("user") || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
-    const targetRoomId = (url.searchParams.get("room") || (targetUser === DEFAULT_USERNAME.toLowerCase() ? DEFAULT_ROOM_ID : "")).trim();
+    const targetRoomId = (url.searchParams.get("room") || "").trim();
     const roomKey = targetRoomId ? `${targetUser}:${targetRoomId}` : targetUser;
 
     ws.roomKey = roomKey;
