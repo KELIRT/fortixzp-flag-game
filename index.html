@@ -3,802 +3,461 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Угадай страну — Оверлей</title>
+  <title>Угадай страну в чат — Flags Studio</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800;900&family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
   <style>
-    :root {
-      --bg-card: rgba(45, 11, 39, 0.82);
-      --pink-neon: #ff9ce3;
-      --pink-border: rgba(255, 156, 227, 0.35);
-      --text-dark: #2a0623;
-    }
-
     * {
       box-sizing: border-box;
-      user-select: none;
+      font-family: "Inter", sans-serif;
     }
 
     body {
       margin: 0;
-      padding: 0;
-      background-color: #140411;
-      font-family: 'Inter', sans-serif;
-      color: #ffffff;
       min-height: 100vh;
+      background: radial-gradient(circle at top, #2a0926 0%, #130412 58%, #090108 100%);
+      color: #fff5fd;
       display: flex;
       align-items: center;
       justify-content: center;
+      padding: 16px;
       overflow-x: hidden;
     }
 
-    .font-display {
-      font-family: 'Montserrat', sans-serif;
-    }
-
-    .stream-stage {
+    .overlay-shell {
       width: 100%;
       max-width: 460px;
-      min-height: 100vh;
-      max-height: 920px;
-      background: radial-gradient(circle at 50% 18%, #47113d 0%, #270822 55%, #1b0517 100%);
-      position: relative;
-      display: flex;
-      flex-direction: column;
-      padding: 14px 16px 18px;
-      box-shadow: 0 25px 70px rgba(0, 0, 0, 0.85);
+      background: linear-gradient(180deg, rgba(46, 11, 41, 0.95) 0%, rgba(24, 5, 22, 0.98) 100%);
+      border: 1px solid rgba(255, 166, 226, 0.22);
+      border-radius: 28px;
+      padding: 18px;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7), 0 0 40px rgba(244, 114, 182, 0.12);
+    }
+
+    .panel-box {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 182, 232, 0.14);
+      border-radius: 20px;
+    }
+
+    .flag-frame {
+      width: 220px;
+      height: 140px;
+      border-radius: 18px;
       overflow: hidden;
-    }
-
-    @media (min-width: 500px) {
-      .stream-stage {
-        min-height: 820px;
-        height: 94vh;
-        border-radius: 28px;
-        border: 1px solid rgba(255, 156, 227, 0.25);
-      }
-    }
-
-    .pink-pill {
-      background: linear-gradient(180deg, #fface7 0%, #ff8ede 100%);
-      color: var(--text-dark);
-      box-shadow: 0 4px 18px rgba(255, 156, 227, 0.28);
-    }
-
-    .game-card {
-      background: var(--bg-card);
-      border: 1.5px solid var(--pink-border);
-      border-radius: 22px;
-      backdrop-filter: blur(8px);
-    }
-
-    @keyframes flagPopIn {
-      0% { transform: scale(0.85) translateY(8px); opacity: 0; }
-      100% { transform: scale(1) translateY(0); opacity: 1; }
-    }
-
-    .flag-animate {
-      animation: flagPopIn 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-    }
-
-    .letter-tile {
-      background: linear-gradient(180deg, #fface7 0%, #f58ad5 100%);
-      color: #26051f;
-      font-family: 'Montserrat', sans-serif;
-      font-weight: 900;
-      border-radius: 50%;
-      box-shadow: 0 3px 0 #b84d98, 0 5px 12px rgba(0, 0, 0, 0.35);
+      border: 2px solid rgba(255, 215, 242, 0.35);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+      background: #1a0618;
       display: flex;
       align-items: center;
       justify-content: center;
-      flex: 0 0 auto;
-      aspect-ratio: 1 / 1;
-      line-height: 1;
     }
 
-    .letter-tile.hidden-letter {
-      background: rgba(255, 156, 227, 0.22);
-      border: 1.5px solid rgba(255, 156, 227, 0.45);
-      color: rgba(255, 156, 227, 0.55);
-      box-shadow: 0 3px 0 rgba(184, 77, 152, 0.25);
-    }
-
-    @keyframes winnerSlideUp {
-      0% { opacity: 0; transform: translateY(12px) scale(0.96); }
-      100% { opacity: 1; transform: translateY(0) scale(1); }
-    }
-
-    .winner-appear {
-      animation: winnerSlideUp 0.35s ease-out forwards;
-    }
-
-    @keyframes urgentPulse {
-      0%, 100% { transform: scale(1); color: #ff4d6d; }
-      50% { transform: scale(1.1); color: #ffccd5; }
-    }
-
-    .timer-urgent {
-      animation: urgentPulse 0.6s infinite;
-    }
-
-    @keyframes chatMsgIn {
-      0% { opacity: 0; transform: translateX(8px); }
-      100% { opacity: 1; transform: translateX(0); }
-    }
-
-    .chat-item {
-      animation: chatMsgIn 0.22s ease-out forwards;
-    }
-
-    .chat-scroll::-webkit-scrollbar {
-      width: 4px;
-    }
-    .chat-scroll::-webkit-scrollbar-thumb {
-      background: rgba(255, 156, 227, 0.35);
-      border-radius: 999px;
-    }
-
-    .no-scrollbar::-webkit-scrollbar {
-      display: none;
-    }
-    .no-scrollbar {
-      -ms-overflow-style: none;
-      scrollbar-width: none;
-    }
-
-    #confetti-canvas {
-      position: absolute;
-      inset: 0;
+    .flag-frame img {
       width: 100%;
       height: 100%;
-      pointer-events: none;
-      z-index: 40;
+      object-fit: cover;
+      display: block;
+    }
+
+    .letter-tile {
+      width: 34px;
+      height: 40px;
+      border-radius: 11px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 16px;
+      border: 1px solid rgba(255, 182, 232, 0.25);
+      background: rgba(255, 255, 255, 0.06);
+      color: #f9a8d4;
+      transition: transform 0.2s ease, background-color 0.2s ease;
+    }
+
+    .letter-tile.revealed {
+      background: linear-gradient(135deg, #f472b6, #db2777);
+      color: #ffffff;
+      border-color: rgba(255, 255, 255, 0.45);
+      transform: translateY(-2px);
+    }
+
+    .letter-space {
+      width: 12px;
+      height: 40px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .custom-scroll::-webkit-scrollbar {
+      width: 5px;
+    }
+
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(244, 114, 182, 0.35);
+      border-radius: 999px;
     }
   </style>
 </head>
 <body>
-
-  <div class="stream-stage" id="stream-stage">
-    <canvas id="confetti-canvas"></canvas>
-
-    <!-- Верхний заголовок -->
-    <div class="pink-pill rounded-full py-2 px-4 flex items-center justify-center mb-2.5 z-10">
-      <div class="text-center font-extrabold text-[13px] sm:text-sm tracking-tight">
-        Угадай страну в чат • играют: <span id="players-count">1</span>
-      </div>
+  <main class="overlay-shell flex flex-col gap-3.5">
+    <!-- Шапка игры -->
+    <div class="w-full py-2.5 px-4 rounded-2xl bg-gradient-to-r from-pink-400 to-pink-300 text-pink-950 font-extrabold text-sm sm:text-base text-center shadow-md">
+      Угадай страну в чат • играют: <span id="players-count">0</span>
     </div>
 
     <!-- Статистика раунда -->
-    <div class="game-card py-2.5 px-3 mb-3 grid grid-cols-3 items-center text-center relative z-10">
-      <div class="border-r border-[#ff9ce3]/20">
-        <div class="text-[10px] font-bold tracking-wider text-white/70 uppercase">ВРЕМЯ</div>
-        <div id="timer-display" class="font-display font-black text-2xl sm:text-[26px] leading-tight text-[#ff9ce3]">1:30</div>
+    <div class="grid grid-cols-3 gap-2.5 text-center">
+      <div class="panel-box py-2.5 px-2">
+        <div class="text-[10px] font-bold tracking-wider uppercase text-pink-200/70">Время</div>
+        <div id="timer-display" class="text-xl font-black text-pink-300 mt-0.5">1:30</div>
       </div>
-      <div class="border-r border-[#ff9ce3]/20">
-        <div class="text-[10px] font-bold tracking-wider text-white/70 uppercase">ПОПЫТОК</div>
-        <div id="attempts-display" class="font-display font-black text-2xl sm:text-[26px] leading-tight text-white">0</div>
+      <div class="panel-box py-2.5 px-2">
+        <div class="text-[10px] font-bold tracking-wider uppercase text-pink-200/70">Попыток</div>
+        <div id="attempts-display" class="text-xl font-black text-white mt-0.5">0</div>
       </div>
-      <div>
-        <div class="text-[10px] font-bold tracking-wider text-white/70 uppercase">РАУНД</div>
-        <div id="round-display" class="font-display font-black text-2xl sm:text-[26px] leading-tight text-white">1</div>
-      </div>
-    </div>
-
-    <!-- Карточка флага -->
-    <div class="game-card p-3.5 mb-3 relative flex flex-col items-center justify-center z-10">
-      <div class="w-full flex items-center justify-start mb-2">
-        <span id="status-badge" class="pink-pill text-[11px] font-display font-black uppercase px-3 py-1 rounded-full tracking-wide">
-          ИДЁТ РАУНД
-        </span>
-      </div>
-
-      <div class="relative my-1 flex items-center justify-center w-full h-44 sm:h-48">
-        <div id="flag-wrapper" class="relative rounded-2xl overflow-hidden shadow-[0_10px_30px_rgba(0,0,0,0.6)] border-2 border-white/80 bg-[#1a0516] max-w-[260px] w-full aspect-[3/2] flex items-center justify-center">
-          <img id="flag-image" src="" alt="Флаг страны" class="w-full h-full object-cover" />
-        </div>
-      </div>
-
-      <div class="mt-2 -mb-1 z-10 max-w-full px-2">
-        <div id="country-pill" class="pink-pill px-5 py-1.5 rounded-full font-display font-black text-sm sm:text-base uppercase tracking-wider min-w-[160px] max-w-full truncate text-center">
-          ? ? ?
-        </div>
+      <div class="panel-box py-2.5 px-2">
+        <div class="text-[10px] font-bold tracking-wider uppercase text-pink-200/70">Раунд</div>
+        <div id="round-display" class="text-xl font-black text-white mt-0.5">1</div>
       </div>
     </div>
 
-    <!-- Плитки букв -->
-    <div id="letters-container" class="w-full flex flex-col items-center justify-center gap-1.5 mb-3 min-h-[46px] px-1 z-10"></div>
-
-    <!-- Блок победителя / ожидания -->
-    <div id="winner-slot" class="min-h-[96px] mb-3 flex items-center justify-center z-10">
-      <div id="winner-empty" class="w-full h-[94px] rounded-[22px] border border-dashed border-[#ff9ce3]/15 flex items-center justify-center">
-        <span class="text-xs font-semibold text-[#ff9ce3]/30 tracking-wide">Кто угадает первым? Пиши в чат!</span>
+    <!-- Карточка флага и подсказок -->
+    <section class="panel-box p-4 flex flex-col items-center gap-3">
+      <div id="phase-badge" class="px-3.5 py-1 rounded-full bg-pink-300 text-pink-950 text-xs font-extrabold uppercase tracking-wider">
+        Идёт раунд
       </div>
 
-      <div id="winner-card" class="hidden game-card w-full p-3 flex items-center gap-3.5 winner-appear border-[#ff9ce3]/60 bg-[#3a0d32]/90">
-        <div class="relative shrink-0">
-          <img id="winner-avatar" src="" alt="Аватар" class="w-16 h-16 rounded-full object-cover border-2 border-[#ff9ce3] shadow-md bg-[#250820]" />
-          <div class="absolute -top-2 -right-1 text-lg">👑</div>
+      <div class="flag-frame">
+        <img
+          id="flag-image"
+          src="https://flagcdn.com/w320/pl.png"
+          alt="Флаг страны"
+          onerror="this.onerror=null;this.src='https://placehold.co/320x200/2e0b29/fbcfe8?text=FLAG';"
+        />
+      </div>
+
+      <div id="country-answer-pill" class="px-5 py-1.5 rounded-full bg-pink-300 text-pink-950 font-black text-sm tracking-widest">
+        ? ? ?
+      </div>
+
+      <div id="letters-container" class="flex flex-wrap items-center justify-center gap-1.5 min-h-[42px]"></div>
+
+      <div id="winner-banner" class="w-full rounded-2xl bg-white/[0.03] border border-pink-200/10 py-2.5 px-3 text-center text-xs sm:text-sm text-pink-200/75 font-semibold">
+        Кто угадает первым? Пиши в чат!
+      </div>
+    </section>
+
+    <!-- Лидерборд и чат -->
+    <div class="grid grid-cols-2 gap-2.5">
+      <section class="panel-box p-3 flex flex-col h-44">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-[11px] font-extrabold uppercase tracking-wider text-pink-200/80">Лучшие игроки</span>
+          <span class="text-amber-300 text-xs font-bold">★</span>
         </div>
-        <div class="flex-1 min-w-0">
-          <div class="text-[10px] font-extrabold uppercase tracking-wider text-[#ff9ce3]">
-            УГАДАЛ ПЕРВЫМ
-          </div>
-          <div id="winner-name" class="font-display font-black text-xl sm:text-2xl text-white truncate leading-tight">
-            Игрок
-          </div>
-          <div class="flex items-center gap-2 mt-1 flex-wrap">
-            <span id="winner-points" class="pink-pill text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
-              +98 очков
-            </span>
-            <span class="text-[11px] font-semibold text-white/80">
-              Следующий раунд через <strong id="next-round-timer" class="text-[#ff9ce3]">10</strong> с
-            </span>
+        <div id="leaderboard-list" class="flex-1 overflow-y-auto custom-scroll flex flex-col gap-1.5 text-xs">
+          <div class="h-full flex items-center justify-center text-pink-200/45 text-center">
+            Пока нет очков
           </div>
         </div>
-      </div>
-    </div>
+      </section>
 
-    <!-- Нижняя сетка: Лучшие игроки и Чат -->
-    <div class="grid grid-cols-2 gap-2.5 flex-1 min-h-[165px] z-10">
-      <div class="game-card p-2.5 flex flex-col overflow-hidden">
-        <div class="text-[10px] font-extrabold uppercase tracking-wider text-[#ff9ce3]/80 mb-2 flex items-center justify-between">
-          <span>ЛУЧШИЕ ИГРОКИ</span>
-          <span>🏆</span>
+      <section class="panel-box p-3 flex flex-col h-44">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-[11px] font-extrabold uppercase tracking-wider text-pink-200/80">
+            Чат (<span id="chat-count">0</span>)
+          </span>
+          <span id="live-dot" class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>
         </div>
-        <div id="leaderboard-list" class="flex flex-col gap-1.5 overflow-y-auto no-scrollbar flex-1"></div>
-      </div>
-
-      <div class="game-card p-2.5 flex flex-col overflow-hidden">
-        <div class="text-[10px] font-extrabold uppercase tracking-wider text-[#ff9ce3]/80 mb-2 flex items-center justify-between">
-          <span>ЧАТ <span id="chat-total-count" class="text-white/60">(0)</span></span>
-          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-        </div>
-        <div id="chat-list" class="flex flex-col gap-1.5 overflow-y-auto chat-scroll flex-1"></div>
-      </div>
+        <div id="chat-list" class="flex-1 overflow-y-auto custom-scroll flex flex-col gap-1.5 text-xs"></div>
+      </section>
     </div>
-  </div>
+  </main>
 
   <script>
     const DEFAULT_USER = "fortixzp";
-    const DEFAULT_ROOM_ID = "7719534990010157876";
-    const DEFAULT_SERVER_ORIGIN = "https://fortixzp-flag-game.onrender.com";
+    const FALLBACK_SERVER = "https://fortixzp-flag-game.onrender.com";
 
-    function resolveApiUrl(pathWithQuery) {
-      const cleanPath = String(pathWithQuery || "").startsWith("/")
-        ? String(pathWithQuery)
-        : `/${String(pathWithQuery || "")}`;
+    const COUNTRIES = [
+      { code: "pl", name: "Польша", aliases: ["польша", "polska", "poland"] },
+      { code: "ua", name: "Украина", aliases: ["украина", "україна", "ukraine"] },
+      { code: "de", name: "Германия", aliases: ["германия", "germany", "deutschland"] },
+      { code: "fr", name: "Франция", aliases: ["франция", "france"] },
+      { code: "it", name: "Италия", aliases: ["италия", "italy", "italia"] },
+      { code: "es", name: "Испания", aliases: ["испания", "spain", "espana", "españa"] },
+      { code: "gb", name: "Великобритания", aliases: ["великобритания", "англия", "uk", "united kingdom", "england"] },
+      { code: "jp", name: "Япония", aliases: ["япония", "japan"] },
+      { code: "br", name: "Бразилия", aliases: ["бразилия", "brazil", "brasil"] },
+      { code: "ca", name: "Канада", aliases: ["канада", "canada"] },
+      { code: "kr", name: "Южная Корея", aliases: ["южная корея", "корея", "south korea", "korea"] },
+      { code: "tr", name: "Турция", aliases: ["турция", "turkey", "turkiye", "türkiye"] },
+      { code: "se", name: "Швеция", aliases: ["швеция", "sweden"] },
+      { code: "no", name: "Норвегия", aliases: ["норвегия", "norway"] },
+      { code: "fi", name: "Финляндия", aliases: ["финляндия", "finland"] },
+      { code: "mx", name: "Мексика", aliases: ["мексика", "mexico"] },
+      { code: "ar", name: "Аргентина", aliases: ["аргентина", "argentina"] },
+      { code: "eg", name: "Египет", aliases: ["египет", "egypt"] }
+    ];
+
+    const state = {
+      round: 1,
+      phase: "PLAYING",
+      roundDuration: 90,
+      timeLeft: 90,
+      attempts: 0,
+      roundWon: false,
+      currentCountry: null,
+      revealedIndices: new Set(),
+      players: new Map(),
+      activeUsers: new Set(),
+      seenChatIds: new Set(),
+      chatMessagesCount: 0,
+      lastMessageId: 0,
+      activeUsername: DEFAULT_USER,
+      activeRoomId: "",
+      mainTimer: null,
+      intermissionTimer: null,
+      chatPollTimer: null,
+      statusPollTimer: null
+    };
+
+    function resolveApiUrl(path) {
+      const cleanPath = path.startsWith("/") ? path : `/${path}`;
       const origin = window.location.origin;
       if (!origin || origin === "null" || window.location.protocol === "blob:" || window.location.protocol === "file:") {
-        return `${DEFAULT_SERVER_ORIGIN}${cleanPath}`;
+        return `${FALLBACK_SERVER}${cleanPath}`;
       }
       return `${origin}${cleanPath}`;
     }
 
-    const COUNTRIES = [
-      { code: "ua", name: "УКРАИНА", aliases: ["украина", "украини", "украину", "украйина", "укр", "ukraine"] },
-      { code: "ru", name: "РОССИЯ", aliases: ["россия", "росия", "расия", "рф", "russia"] },
-      { code: "kz", name: "КАЗАХСТАН", aliases: ["казахстан", "казакстан", "казах", "кз", "kazakhstan"] },
-      { code: "by", name: "БЕЛАРУСЬ", aliases: ["беларусь", "белоруссия", "белорусия", "рб", "belarus"] },
-      { code: "uz", name: "УЗБЕКИСТАН", aliases: ["узбекистан", "узбек", "uzbekistan"] },
-      { code: "us", name: "США", aliases: ["сша", "америка", "соединенные штаты", "usa", "america"] },
-      { code: "de", name: "ГЕРМАНИЯ", aliases: ["германия", "немеция", "фрг", "germany"] },
-      { code: "fr", name: "ФРАНЦИЯ", aliases: ["франция", "францыя", "france"] },
-      { code: "it", name: "ИТАЛИЯ", aliases: ["италия", "италея", "italy"] },
-      { code: "es", name: "ИСПАНИЯ", aliases: ["испания", "испанея", "spain"] },
-      { code: "gb", name: "ВЕЛИКОБРИТАНИЯ", aliases: ["великобритания", "англия", "британия", "uk", "england"] },
-      { code: "jp", name: "ЯПОНИЯ", aliases: ["япония", "японея", "japan"] },
-      { code: "kr", name: "ЮЖНАЯ КОРЕЯ", aliases: ["южная корея", "корея", "korea"] },
-      { code: "cn", name: "КИТАЙ", aliases: ["китай", "кнр", "china"] },
-      { code: "br", name: "БРАЗИЛИЯ", aliases: ["бразилия", "бразилея", "brazil"] },
-      { code: "ar", name: "АРГЕНТИНА", aliases: ["аргентина", "argentina"] },
-      { code: "ca", name: "КАНАДА", aliases: ["канада", "canada"] },
-      { code: "tr", name: "ТУРЦИЯ", aliases: ["турция", "турцыя", "turkey"] },
-      { code: "pl", name: "ПОЛЬША", aliases: ["польша", "полша", "poland"] },
-      { code: "ge", name: "ГРУЗИЯ", aliases: ["грузия", "сакартвело", "georgia"] },
-      { code: "am", name: "АРМЕНИЯ", aliases: ["армения", "armenia"] },
-      { code: "az", name: "АЗЕРБАЙДЖАН", aliases: ["азербайджан", "азербайжан", "azerbaijan"] },
-      { code: "kg", name: "КЫРГЫЗСТАН", aliases: ["кыргызстан", "киргизия", "киргизстан", "kyrgyzstan"] },
-      { code: "tj", name: "ТАДЖИКИСТАН", aliases: ["таджикистан", "тажикистан", "tajikistan"] },
-      { code: "md", name: "МОЛДОВА", aliases: ["молдова", "молдавия", "moldova"] },
-      { code: "se", name: "ШВЕЦИЯ", aliases: ["швеция", "sweden"] },
-      { code: "no", name: "НОРВЕГИЯ", aliases: ["норвегия", "norway"] },
-      { code: "fi", name: "ФИНЛЯНДИЯ", aliases: ["финляндия", "finland"] },
-      { code: "ch", name: "ШВЕЙЦАРИЯ", aliases: ["швейцария", "switzerland"] },
-      { code: "nl", name: "НИДЕРЛАНДЫ", aliases: ["нидерланды", "голландия", "netherlands", "holland"] },
-      { code: "pt", name: "ПОРТУГАЛИЯ", aliases: ["португалия", "portugal"] },
-      { code: "gr", name: "ГРЕЦИЯ", aliases: ["греция", "greece"] },
-      { code: "eg", name: "ЕГИПЕТ", aliases: ["египет", "egypt"] },
-      { code: "ae", name: "ОАЭ", aliases: ["оаэ", "эмираты", "дубай", "uae"] },
-      { code: "in", name: "ИНДИЯ", aliases: ["индия", "india"] },
-      { code: "au", name: "АВСТРАЛИЯ", aliases: ["австралия", "australia"] },
-      { code: "mx", name: "МЕКСИКА", aliases: ["мексика", "mexico"] },
-      { code: "th", name: "ТАИЛАНД", aliases: ["таиланд", "тайланд", "thailand"] },
-      { code: "il", name: "ИЗРАИЛЬ", aliases: ["израиль", "израйль", "israel"] },
-      { code: "cz", name: "ЧЕХИЯ", aliases: ["чехия", "czechia"] },
-      { code: "at", name: "АВСТРИЯ", aliases: ["австрия", "austria"] },
-      { code: "be", name: "БЕЛЬГИЯ", aliases: ["бельгия", "belgium"] },
-      { code: "ro", name: "РУМЫНИЯ", aliases: ["румыния", "romania"] },
-      { code: "bg", name: "БОЛГАРИЯ", aliases: ["болгария", "bulgaria"] },
-      { code: "rs", name: "СЕРБИЯ", aliases: ["сербия", "serbia"] },
-      { code: "hr", name: "ХОРВАТИЯ", aliases: ["хорватия", "croatia"] },
-      { code: "sc", name: "СЕЙШЕЛЫ", aliases: ["сейшелы", "сейшельские острова", "seychelles"] },
-      { code: "vn", name: "ВЬЕТНАМ", aliases: ["вьетнам", "vietnam"] },
-      { code: "id", name: "ИНДОНЕЗИЯ", aliases: ["индонезия", "бали", "indonesia"] },
-      { code: "sa", name: "САУДОВСКАЯ АРАВИЯ", aliases: ["саудовская аравия", "аравия", "saudi arabia"] }
-    ];
-
-    const sound = {
-      ctx: null,
-      init() {
-        if (!this.ctx) {
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          if (AudioCtx) this.ctx = new AudioCtx();
-        }
-        if (this.ctx && this.ctx.state === "suspended") {
-          this.ctx.resume().catch(() => {});
-        }
-      },
-      playTone(freq, duration, type = "sine", vol = 0.12, delay = 0) {
-        try {
-          this.init();
-          if (!this.ctx) return;
-          const now = this.ctx.currentTime + delay;
-          const osc = this.ctx.createOscillator();
-          const gain = this.ctx.createGain();
-          osc.type = type;
-          osc.frequency.setValueAtTime(freq, now);
-          gain.gain.setValueAtTime(vol, now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-          osc.connect(gain);
-          gain.connect(this.ctx.destination);
-          osc.start(now);
-          osc.stop(now + duration);
-        } catch (e) {}
-      },
-      newRound() {
-        this.playTone(440, 0.14, "triangle", 0.12, 0);
-        this.playTone(659.25, 0.22, "triangle", 0.14, 0.09);
-      },
-      tick() {
-        this.playTone(880, 0.06, "sine", 0.08, 0);
-      },
-      letterHint() {
-        this.playTone(587.33, 0.12, "sine", 0.08, 0);
-      },
-      win() {
-        this.playTone(523.25, 0.16, "triangle", 0.16, 0);
-        this.playTone(659.25, 0.16, "triangle", 0.16, 0.1);
-        this.playTone(783.99, 0.18, "triangle", 0.16, 0.2);
-        this.playTone(1046.5, 0.42, "triangle", 0.2, 0.3);
-      },
-      timeout() {
-        this.playTone(330, 0.22, "sawtooth", 0.09, 0);
-        this.playTone(261.63, 0.35, "sawtooth", 0.09, 0.18);
-      }
-    };
-
-    const state = {
-      round: 0,
-      roundDuration: 90,
-      timeLeft: 90,
-      nextRoundCountdown: 10,
-      attempts: 0,
-      phase: "PLAYING",
-      roundWon: false,
-      currentCountry: null,
-      usedCodes: new Set(),
-      revealedIndices: new Set(),
-      players: new Map(),
-      activeUsers: new Set(),
-      chatHistory: [],
-      mainTimer: null,
-      intermissionTimer: null,
-      broadcastChannel: null,
-      lastMessageId: 0,
-      chatPollTimer: null,
-      isPollingChat: false,
-      seenChatIds: new Set(),
-      lastChatReceivedAt: Date.now(),
-      lastErrorReport: "",
-      autoRepairCount: 0
-    };
-
-    function getFlagUrl(code) {
-      return `https://flagcdn.com/${code.toLowerCase()}.svg`;
-    }
-
-    function getPngFlagUrl(code) {
-      return `https://flagcdn.com/w320/${code.toLowerCase()}.png`;
-    }
-
-    function buildInlineFlagFallbackSvg(country) {
-      const code = String(country?.code || "GL").toUpperCase();
-      const name = String(country?.name || "СТРАНА").replace(/[<>&"]/g, "");
-      const svg = `
-        <svg xmlns="http://www.w3.org/2000/svg" width="320" height="213" viewBox="0 0 320 213">
-          <defs>
-            <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="#5a154d"/>
-              <stop offset="100%" stop-color="#290723"/>
-            </linearGradient>
-          </defs>
-          <rect width="320" height="213" rx="14" fill="url(#bg)"/>
-          <rect x="10" y="10" width="300" height="193" rx="10" fill="none" stroke="#ff9ce3" stroke-opacity="0.55" stroke-width="2"/>
-          <text x="160" y="96" text-anchor="middle" fill="#fface7" font-family="Arial, sans-serif" font-size="44" font-weight="900">${code}</text>
-          <text x="160" y="138" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="18" font-weight="700">${name}</text>
-        </svg>
-      `.trim();
-      return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-    }
-
-    function applyFlagToElement(flagImg, country) {
-      if (!flagImg || !country) return;
-      const inlineFallback = buildInlineFlagFallbackSvg(country);
-      const pngUrl = getPngFlagUrl(country.code);
-      const svgUrl = getFlagUrl(country.code);
-
-      flagImg.style.opacity = "1";
-      flagImg.style.visibility = "visible";
-      flagImg.style.display = "block";
-      flagImg.alt = `Флаг: ${country.name}`;
-
-      flagImg.onerror = () => {
-        if (flagImg.src.includes(".svg")) {
-          flagImg.src = pngUrl;
-        } else {
-          flagImg.onerror = null;
-          flagImg.src = inlineFallback;
-        }
-      };
-
-      flagImg.src = svgUrl;
-
-      setTimeout(() => {
-        if (flagImg && (!flagImg.complete || flagImg.naturalWidth === 0)) {
-          flagImg.src = pngUrl;
-          setTimeout(() => {
-            if (flagImg && (!flagImg.complete || flagImg.naturalWidth === 0)) {
-              flagImg.src = inlineFallback;
-            }
-          }, 1800);
-        }
-      }, 1800);
-    }
-
-    function getAvatarUrl(seed) {
-      const text = encodeURIComponent(String(seed || "U").slice(0, 2).toUpperCase());
-      return `https://placehold.co/96x96/47113d/ff9ce3?text=${text}`;
-    }
-
-    function formatTime(sec) {
-      const s = Math.max(0, Math.floor(sec));
-      const m = Math.floor(s / 60);
-      const r = s % 60;
-      return `${m}:${String(r).padStart(2, "0")}`;
-    }
-
-    function normalizeGuess(text) {
-      return String(text || "")
+    function normalizeText(str) {
+      return String(str || "")
         .toLowerCase()
         .replace(/ё/g, "е")
-        .replace(/[^a-zа-я0-9\s-]/gi, " ")
+        .replace(/[^a-zа-яіїєґ0-9\s]/gi, " ")
         .replace(/\s+/g, " ")
         .trim();
     }
 
+    function isCountryGuess(comment, country) {
+      if (!country) return false;
+      const guess = normalizeText(comment);
+      if (!guess) return false;
+      const candidates = [country.name, ...(country.aliases || [])].map(normalizeText);
+      return candidates.some((target) => target && (guess === target || guess.split(" ").includes(target)));
+    }
+
     function pickNextCountry() {
-      if (state.usedCodes.size >= COUNTRIES.length) {
-        state.usedCodes.clear();
-      }
-      const pool = COUNTRIES.filter((c) => !state.usedCodes.has(c.code));
-      const chosen = pool[Math.floor(Math.random() * pool.length)] || COUNTRIES[0];
-      state.usedCodes.add(chosen.code);
-      return chosen;
+      const pool = COUNTRIES.filter((c) => !state.currentCountry || c.code !== state.currentCountry.code);
+      return pool[Math.floor(Math.random() * pool.length)] || COUNTRIES[0];
+    }
+
+    function formatTime(sec) {
+      const safe = Math.max(0, Math.floor(sec));
+      const m = Math.floor(safe / 60);
+      const s = safe % 60;
+      return `${m}:${String(s).padStart(2, "0")}`;
     }
 
     function renderLetterTiles() {
       const container = document.getElementById("letters-container");
       if (!container || !state.currentCountry) return;
 
+      const word = state.currentCountry.name;
+      const elapsedRatio = 1 - state.timeLeft / Math.max(1, state.roundDuration);
+      const targetRevealCount =
+        state.phase === "REVEAL"
+          ? word.length
+          : Math.max(1, Math.min(word.length - 1, Math.floor(elapsedRatio * (word.length + 1))));
+
+      const letterIndexes = [];
+      for (let i = 0; i < word.length; i += 1) {
+        if (word[i] !== " ") letterIndexes.push(i);
+      }
+
+      if (letterIndexes.length > 0 && !state.revealedIndices.has(letterIndexes[0])) {
+        state.revealedIndices.add(letterIndexes[0]);
+      }
+
+      for (const idx of letterIndexes) {
+        if (state.revealedIndices.size >= targetRevealCount) break;
+        state.revealedIndices.add(idx);
+      }
+
       container.innerHTML = "";
-      const words = state.currentCountry.name.split(" ");
-      const totalChars = state.currentCountry.name.replace(/\s+/g, "").length;
-      const tileSize = totalChars > 11 ? 24 : totalChars > 8 ? 28 : 32;
-
-      let globalCharIdx = 0;
-
-      words.forEach((word) => {
-        const wordRow = document.createElement("div");
-        wordRow.className = "flex items-center justify-center gap-1.5 flex-wrap";
-
-        for (let i = 0; i < word.length; i += 1) {
-          const ch = word[i];
-          const idx = globalCharIdx;
-          globalCharIdx += 1;
-
-          const tile = document.createElement("div");
-          const isRevealed = state.phase !== "PLAYING" || state.revealedIndices.has(idx);
-
-          tile.className = `letter-tile ${isRevealed ? "" : "hidden-letter"}`;
-          tile.style.width = `${tileSize}px`;
-          tile.style.height = `${tileSize}px`;
-          tile.style.fontSize = `${Math.max(11, Math.floor(tileSize * 0.48))}px`;
-          tile.textContent = isRevealed ? ch : "?";
-          wordRow.appendChild(tile);
+      for (let i = 0; i < word.length; i += 1) {
+        const ch = word[i];
+        if (ch === " ") {
+          const sp = document.createElement("span");
+          sp.className = "letter-space";
+          container.appendChild(sp);
+          continue;
         }
-
-        container.appendChild(wordRow);
-      });
-    }
-
-    function revealRandomHintLetter() {
-      if (!state.currentCountry || state.phase !== "PLAYING") return;
-      const nameNoSpaces = state.currentCountry.name.replace(/\s+/g, "");
-      const hidden = [];
-      for (let i = 0; i < nameNoSpaces.length; i += 1) {
-        if (!state.revealedIndices.has(i)) hidden.push(i);
-      }
-      if (hidden.length > 1) {
-        const pick = hidden[Math.floor(Math.random() * hidden.length)];
-        state.revealedIndices.add(pick);
-        sound.letterHint();
-        renderLetterTiles();
+        const tile = document.createElement("span");
+        const isShown = state.phase === "REVEAL" || state.revealedIndices.has(i);
+        tile.className = `letter-tile${isShown ? " revealed" : ""}`;
+        tile.textContent = isShown ? ch.toUpperCase() : "?";
+        container.appendChild(tile);
       }
     }
 
-    function renderLeaderboard() {
-      const list = document.getElementById("leaderboard-list");
-      const playersEl = document.getElementById("players-count");
-      if (!list) return;
+    function syncGameStateToServer() {
+      if (window.location.protocol === "blob:") return;
+      const leaderboard = Array.from(state.players.values())
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 10)
+        .map((p) => ({ name: p.name, score: p.score }));
 
-      const sorted = Array.from(state.players.values()).sort((a, b) => b.score - a.score);
-      if (playersEl) {
-        const activeCount = Math.max(1, state.activeUsers.size, sorted.length);
-        playersEl.textContent = String(activeCount);
-      }
-
-      if (sorted.length === 0) {
-        list.innerHTML = `<div class="text-xs text-white/40 text-center my-auto">Пока нет очков</div>`;
-        return;
-      }
-
-      list.innerHTML = "";
-      sorted.slice(0, 6).forEach((p, idx) => {
-        const row = document.createElement("div");
-        row.className = "flex items-center justify-between gap-1.5 bg-white/5 rounded-xl px-2 py-1 text-xs";
-        row.innerHTML = `
-          <div class="flex items-center gap-1.5 min-w-0">
-            <span class="font-extrabold text-[#ff9ce3] shrink-0">${idx + 1}.</span>
-            <span class="font-semibold text-white truncate">${escapeHtml(p.name)}</span>
-          </div>
-          <span class="font-display font-bold text-[#fface7] shrink-0">${p.score}</span>
-        `;
-        list.appendChild(row);
-      });
+      fetch(resolveApiUrl("/api/game"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: state.activeUsername || DEFAULT_USER,
+          roomId: state.activeRoomId || "",
+          round: state.round,
+          phase: state.phase,
+          timeLeft: state.timeLeft,
+          attempts: state.attempts,
+          countryCode: state.currentCountry?.code || null,
+          countryName: state.currentCountry?.name || null,
+          leaderboard
+        })
+      }).catch(() => {});
     }
 
-    function escapeHtml(str) {
-      return String(str || "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-    }
-
-    function updateChatCounter() {
-      const counterEl = document.getElementById("chat-total-count");
-      if (counterEl) {
-        counterEl.textContent = `(${state.chatHistory.length})`;
-      }
-    }
-
-    function appendChatMessage(user, comment, avatar, isWinnerGuess = false) {
-      const list = document.getElementById("chat-list");
-      if (!list) return;
-
-      state.chatHistory.push({
-        user,
-        comment,
-        avatar,
-        isWinnerGuess,
-        ts: Date.now()
-      });
-      updateChatCounter();
-
-      const item = document.createElement("div");
-      item.className = `chat-item flex items-start gap-1.5 text-[11px] leading-snug rounded-xl px-2 py-1 shrink-0 ${
-        isWinnerGuess ? "bg-emerald-500/25 border border-emerald-400/50" : "bg-white/5"
-      }`;
-      item.innerHTML = `
-        <img src="${escapeHtml(avatar || getAvatarUrl(user))}" alt="" class="w-4 h-4 rounded-full object-cover shrink-0 mt-0.5 bg-[#250820]" />
-        <div class="min-w-0 break-words">
-          <span class="font-bold text-[#ff9ce3]">${escapeHtml(user || "Зритель")}:</span>
-          <span class="text-white/95">${escapeHtml(comment)}</span>
-        </div>
-      `;
-      list.appendChild(item);
-      requestAnimationFrame(() => {
-        list.scrollTop = list.scrollHeight;
-      });
-    }
-
-    function isCountryGuess(comment, country) {
-      if (!country) return false;
-      const normComment = normalizeGuess(comment);
-      if (!normComment) return false;
-
-      const tokens = normComment.split(" ").filter(Boolean);
-      const candidates = [country.name, ...(country.aliases || [])].map(normalizeGuess).filter(Boolean);
-
-      return candidates.some((cand) => {
-        if (normComment === cand) return true;
-        if (cand.length >= 3 && tokens.includes(cand)) return true;
-        if (cand.length >= 5 && normComment.includes(cand)) return true;
-        return false;
-      });
-    }
-
-    function launchConfetti() {
-      const canvas = document.getElementById("confetti-canvas");
-      if (!canvas) return;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-
-      canvas.width = canvas.clientWidth || 460;
-      canvas.height = canvas.clientHeight || 820;
-
-      const colors = ["#ff9ce3", "#ff4d6d", "#ffd166", "#06d6a0", "#ffffff"];
-      const particles = Array.from({ length: 55 }, () => ({
-        x: Math.random() * canvas.width,
-        y: -20 - Math.random() * 120,
-        r: 4 + Math.random() * 5,
-        d: Math.random() * 6 + 2,
-        color: colors[Math.floor(Math.random() * colors.length)],
-        tilt: Math.random() * 10 - 5
-      }));
-
-      let frame = 0;
-      const maxFrames = 90;
-
-      function draw() {
-        frame += 1;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        particles.forEach((p) => {
-          p.y += p.d;
-          p.x += Math.sin(frame * 0.08 + p.tilt) * 1.6;
-          ctx.fillStyle = p.color;
-          ctx.fillRect(p.x, p.y, p.r, p.r * 0.7);
-        });
-        if (frame < maxFrames) {
-          requestAnimationFrame(draw);
-        } else {
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-        }
-      }
-      requestAnimationFrame(draw);
-    }
-
-    function startIntermission(winnerInfo = null) {
-      state.phase = "INTERMISSION";
-      state.nextRoundCountdown = 10;
-
+    function startRound(roundNumber = 1) {
       clearInterval(state.mainTimer);
-      clearInterval(state.intermissionTimer);
+      clearTimeout(state.intermissionTimer);
 
-      const badge = document.getElementById("status-badge");
-      const countryPill = document.getElementById("country-pill");
-      const emptySlot = document.getElementById("winner-empty");
-      const winnerCard = document.getElementById("winner-card");
-      const countdownEl = document.getElementById("next-round-timer");
-
-      if (badge) badge.textContent = winnerInfo ? "УГАДАЛИ!" : "ВРЕМЯ ВЫШЛО";
-      if (countryPill && state.currentCountry) countryPill.textContent = state.currentCountry.name;
-      renderLetterTiles();
-
-      if (countdownEl) countdownEl.textContent = String(state.nextRoundCountdown);
-
-      if (winnerInfo && winnerCard && emptySlot) {
-        emptySlot.classList.add("hidden");
-        winnerCard.classList.remove("hidden");
-        document.getElementById("winner-name").textContent = winnerInfo.name;
-        document.getElementById("winner-points").textContent = `+${winnerInfo.points} очков`;
-        document.getElementById("winner-avatar").src = winnerInfo.avatar || getAvatarUrl(winnerInfo.name);
-        launchConfetti();
-      } else if (emptySlot && winnerCard) {
-        winnerCard.classList.add("hidden");
-        emptySlot.classList.remove("hidden");
-      }
-
-      state.intermissionTimer = setInterval(() => {
-        state.nextRoundCountdown -= 1;
-        const el = document.getElementById("next-round-timer");
-        if (el) el.textContent = String(Math.max(0, state.nextRoundCountdown));
-        if (state.nextRoundCountdown <= 0) {
-          clearInterval(state.intermissionTimer);
-          startNewRound();
-        }
-      }, 1000);
-    }
-
-    function startNewRound() {
-      clearInterval(state.mainTimer);
-      clearInterval(state.intermissionTimer);
-
-      state.round += 1;
-      state.attempts = 0;
-      state.timeLeft = state.roundDuration;
+      state.round = roundNumber;
       state.phase = "PLAYING";
+      state.timeLeft = state.roundDuration;
+      state.attempts = 0;
       state.roundWon = false;
       state.currentCountry = pickNextCountry();
-      state.revealedIndices = new Set([0]);
+      state.revealedIndices = new Set();
+
+      state.players.forEach((p) => {
+        p.wonThisRound = false;
+      });
 
       const roundEl = document.getElementById("round-display");
       const attemptsEl = document.getElementById("attempts-display");
       const timerEl = document.getElementById("timer-display");
-      const badgeEl = document.getElementById("status-badge");
-      const pillEl = document.getElementById("country-pill");
-      const flagImg = document.getElementById("flag-image");
-      const flagWrapper = document.getElementById("flag-wrapper");
-      const emptySlot = document.getElementById("winner-empty");
-      const winnerCard = document.getElementById("winner-card");
+      const phaseEl = document.getElementById("phase-badge");
+      const flagEl = document.getElementById("flag-image");
+      const pillEl = document.getElementById("country-answer-pill");
+      const bannerEl = document.getElementById("winner-banner");
 
       if (roundEl) roundEl.textContent = String(state.round);
       if (attemptsEl) attemptsEl.textContent = "0";
-      if (timerEl) {
-        timerEl.textContent = formatTime(state.timeLeft);
-        timerEl.classList.remove("timer-urgent");
-      }
-      if (badgeEl) badgeEl.textContent = "ИДЁТ РАУНД";
+      if (timerEl) timerEl.textContent = formatTime(state.timeLeft);
+      if (phaseEl) phaseEl.textContent = "Идёт раунд";
       if (pillEl) pillEl.textContent = "? ? ?";
-      if (emptySlot && winnerCard) {
-        winnerCard.classList.add("hidden");
-        emptySlot.classList.remove("hidden");
+      if (bannerEl) {
+        bannerEl.textContent = "Кто угадает первым? Пиши в чат!";
       }
-
-      if (flagImg) {
-        flagImg.classList.remove("flag-animate");
-        void flagImg.offsetWidth;
-        applyFlagToElement(flagImg, state.currentCountry);
-        flagImg.classList.add("flag-animate");
-      }
-      if (flagWrapper) {
-        flagWrapper.classList.remove("flag-animate");
-        void flagWrapper.offsetWidth;
-        flagWrapper.classList.add("flag-animate");
+      if (flagEl && state.currentCountry) {
+        flagEl.src = `https://flagcdn.com/w320/${state.currentCountry.code}.png`;
       }
 
       renderLetterTiles();
-      sound.newRound();
+      syncGameStateToServer();
 
       state.mainTimer = setInterval(() => {
         if (state.phase !== "PLAYING") return;
         state.timeLeft -= 1;
-
-        const tEl = document.getElementById("timer-display");
-        if (tEl) {
-          tEl.textContent = formatTime(Math.max(0, state.timeLeft));
-          if (state.timeLeft <= 10 && state.timeLeft > 0) {
-            tEl.classList.add("timer-urgent");
-          } else {
-            tEl.classList.remove("timer-urgent");
-          }
-        }
-
-        if (state.timeLeft > 0 && state.timeLeft <= 10) {
-          sound.tick();
-        }
-
-        if (state.timeLeft > 0 && state.timeLeft % 30 === 0) {
-          revealRandomHintLetter();
-        }
+        if (timerEl) timerEl.textContent = formatTime(Math.max(0, state.timeLeft));
+        renderLetterTiles();
 
         if (state.timeLeft <= 0) {
-          sound.timeout();
           startIntermission(null);
         }
       }, 1000);
+    }
+
+    function startIntermission(winner) {
+      clearInterval(state.mainTimer);
+      clearTimeout(state.intermissionTimer);
+
+      state.phase = "REVEAL";
+      const phaseEl = document.getElementById("phase-badge");
+      const pillEl = document.getElementById("country-answer-pill");
+      const bannerEl = document.getElementById("winner-banner");
+
+      if (phaseEl) phaseEl.textContent = winner ? "Страна угадана!" : "Время вышло";
+      if (pillEl && state.currentCountry) pillEl.textContent = state.currentCountry.name.toUpperCase();
+      if (bannerEl) {
+        bannerEl.textContent = winner
+          ? `Победил ${winner.name} (+${winner.points} очков)! Следующий раунд...`
+          : `Это была ${state.currentCountry?.name || "страна"}. Следующий раунд...`;
+      }
+
+      renderLetterTiles();
+      syncGameStateToServer();
+
+      state.intermissionTimer = setTimeout(() => {
+        startRound(state.round + 1);
+      }, 4500);
+    }
+
+    function renderLeaderboard() {
+      const list = document.getElementById("leaderboard-list");
+      const countEl = document.getElementById("players-count");
+      const totalPlayers = Math.max(state.activeUsers.size, state.players.size);
+      if (countEl) countEl.textContent = String(totalPlayers);
+      if (!list) return;
+
+      const sorted = Array.from(state.players.values())
+        .filter((p) => p.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 8);
+
+      if (sorted.length === 0) {
+        list.innerHTML = `<div class="h-full flex items-center justify-center text-pink-200/45 text-center">Пока нет очков</div>`;
+        return;
+      }
+
+      list.innerHTML = sorted
+        .map(
+          (p, idx) => `
+          <div class="flex items-center justify-between gap-2 px-2 py-1 rounded-xl bg-white/[0.04]">
+            <span class="truncate font-semibold text-pink-100">${idx + 1}. ${p.name}</span>
+            <span class="font-extrabold text-pink-300 shrink-0">${p.score}</span>
+          </div>`
+        )
+        .join("");
+    }
+
+    function appendChatMessage(user, comment, avatar, isWinner = false) {
+      const list = document.getElementById("chat-list");
+      const countEl = document.getElementById("chat-count");
+      state.chatMessagesCount += 1;
+      if (countEl) countEl.textContent = String(state.chatMessagesCount);
+      if (!list) return;
+
+      const row = document.createElement("div");
+      row.className = isWinner
+        ? "px-2 py-1.5 rounded-xl bg-pink-500/25 border border-pink-300/50 text-white"
+        : "px-2 py-1 rounded-xl bg-white/[0.03] text-pink-100";
+
+      const safeAvatar = avatar || `https://placehold.co/24x24/3b0d37/fbcfe8?text=${encodeURIComponent(user.slice(0, 1).toUpperCase())}`;
+      row.innerHTML = `
+        <div class="flex items-start gap-1.5">
+          <img src="${safeAvatar}" alt="" class="w-4 h-4 rounded-full object-cover shrink-0 mt-0.5" onerror="this.style.display='none'" />
+          <div class="min-w-0 leading-snug break-words">
+            <span class="font-bold text-pink-300">${user}:</span>
+            <span>${comment}</span>
+          </div>
+        </div>`;
+      list.appendChild(row);
+      while (list.children.length > 40) {
+        list.removeChild(list.firstChild);
+      }
+      list.scrollTop = list.scrollHeight;
     }
 
     function processIncomingChat(user, comment, avatar, msgId = "") {
@@ -806,21 +465,16 @@
       if (!cleanComment) return;
 
       const playerName = String(user || "Зритель").trim() || "Зритель";
-      const dedupKey = msgId
-        ? String(msgId)
-        : `${playerName.toLowerCase()}::${cleanComment.toLowerCase()}::${Math.floor(Date.now() / 1200)}`;
+      const playerKey = playerName.toLowerCase();
+      const dedupKey = msgId ? `id:${msgId}` : `${playerKey}:${cleanComment.toLowerCase()}:${Math.floor(Date.now() / 1200)}`;
       if (state.seenChatIds.has(dedupKey)) return;
       state.seenChatIds.add(dedupKey);
-      state.lastChatReceivedAt = Date.now();
-      clearChatDiagnosticBanner();
-      if (state.seenChatIds.size > 1000) {
-        const firstKey = state.seenChatIds.values().next().value;
-        state.seenChatIds.delete(firstKey);
+      if (state.seenChatIds.size > 1500) {
+        const first = state.seenChatIds.values().next().value;
+        state.seenChatIds.delete(first);
       }
 
-      const playerAvatar = avatar || getAvatarUrl(playerName);
-      state.activeUsers.add(playerName.toLowerCase());
-
+      state.activeUsers.add(playerKey);
       let wonThisMsg = false;
 
       if (state.phase === "PLAYING" && !state.roundWon) {
@@ -828,226 +482,110 @@
         const attemptsEl = document.getElementById("attempts-display");
         if (attemptsEl) attemptsEl.textContent = String(state.attempts);
 
-        if (isCountryGuess(cleanComment, state.currentCountry)) {
+        const existing = state.players.get(playerKey) || {
+          name: playerName,
+          score: 0,
+          avatar: avatar || "",
+          wonThisRound: false
+        };
+
+        if (!existing.wonThisRound && isCountryGuess(cleanComment, state.currentCountry)) {
           state.roundWon = true;
           wonThisMsg = true;
+          existing.wonThisRound = true;
           const speedBonus = Math.max(25, Math.round((state.timeLeft / state.roundDuration) * 100));
-          const existing = state.players.get(playerName.toLowerCase()) || {
-            name: playerName,
-            score: 0,
-            avatar: playerAvatar
-          };
-          existing.name = playerName;
-          existing.avatar = playerAvatar;
           existing.score += speedBonus;
-          state.players.set(playerName.toLowerCase(), existing);
-
+          state.players.set(playerKey, existing);
           renderLeaderboard();
-          sound.win();
-          startIntermission({
-            name: playerName,
-            points: speedBonus,
-            avatar: playerAvatar
-          });
+          startIntermission({ name: playerName, points: speedBonus });
+        } else {
+          state.players.set(playerKey, existing);
         }
       }
 
-      appendChatMessage(playerName, cleanComment, playerAvatar, wonThisMsg);
+      appendChatMessage(playerName, cleanComment, avatar, wonThisMsg);
       renderLeaderboard();
     }
 
-    function connectBroadcastBridge() {
-      if (typeof BroadcastChannel === "undefined") return;
-      try {
-        if (state.broadcastChannel) state.broadcastChannel.close();
-        const ch = new BroadcastChannel("fortixzp_flag_chat");
-        state.broadcastChannel = ch;
-        ch.onmessage = (event) => {
-          const payload = event.data;
-          if (!payload) return;
-          if (payload.type === "tiktok-chat" && payload.comment) {
-            processIncomingChat(payload.nickname || payload.uniqueId || payload.user, payload.comment, payload.avatar, payload.msgId || "");
-          } else if (typeof payload === "string" && payload.trim()) {
-            processIncomingChat("Зритель", payload.trim());
-          }
-        };
-      } catch (e) {}
-    }
-
-    function clearChatDiagnosticBanner() {
-      const banner = document.getElementById("chat-diag-banner");
-      if (banner) {
-        banner.remove();
+    async function updateChat(username, roomId = "") {
+      if (window.location.protocol === "blob:") return;
+      const query = new URLSearchParams({
+        after: String(state.lastMessageId),
+        user: username || state.activeUsername || DEFAULT_USER
+      });
+      if (roomId || state.activeRoomId) {
+        query.set("room", roomId || state.activeRoomId);
       }
-      state.lastErrorReport = "";
-    }
 
-    function reportChatDiagnostic(message, tryAutoFix = false) {
-      const cleanMsg = String(message || "").trim();
-      if (!cleanMsg) return;
-      state.lastErrorReport = cleanMsg;
+      const res = await fetch(resolveApiUrl(`/api/chat/messages?${query.toString()}`), {
+        cache: "no-store"
+      });
+      if (!res.ok) return;
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.includes("application/json")) return;
+      const data = await res.json();
+      const list = Array.isArray(data.messages) ? data.messages : [];
 
-      if (tryAutoFix && state.autoRepairCount < 20) {
-        state.autoRepairCount += 1;
-        updateChat();
+      for (const msg of list) {
+        const msgId = Number(msg.id) || 0;
+        if (msgId > 0 && msgId <= state.lastMessageId) continue;
+        if (msgId > state.lastMessageId) {
+          state.lastMessageId = msgId;
+        }
+        processIncomingChat(
+          msg.nickname || msg.username || msg.uniqueId || "Зритель",
+          msg.comment || "",
+          msg.avatar || msg.profilePictureUrl || "",
+          msgId
+        );
       }
     }
 
-    function runChatDiagnosticsAndFix(bridgeUser, roomIdParam) {
-      const idleSec = Math.round((Date.now() - state.lastChatReceivedAt) / 1000);
+    document.addEventListener("DOMContentLoaded", () => {
+      const params = new URLSearchParams(window.location.search);
+      const user = (params.get("username") || params.get("user") || DEFAULT_USER)
+        .replace(/^@/, "")
+        .trim()
+        .toLowerCase();
+      const room = (params.get("room") || "").trim();
 
-      fetch(resolveApiUrl("/api/diagnostics"), { cache: "no-store" })
+      state.activeUsername = user || DEFAULT_USER;
+      state.activeRoomId = room;
+
+      startRound(1);
+
+      if (window.location.protocol === "blob:") return;
+
+      fetch(resolveApiUrl("/api/connect"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: state.activeUsername })
+      })
         .then((r) => (r.ok ? r.json() : null))
-        .then((diag) => {
-          if (!diag) {
-            if (state.chatHistory.length === 0 && idleSec > 12) {
-              reportChatDiagnostic("diagnostics-unavailable", true);
-            }
-            return;
-          }
-
-          const roomEntries = Object.values(diag.rooms || {});
-          const anyConnected = roomEntries.some((r) => r.connected);
-
-          if (!anyConnected && idleSec > 15) {
-            reportChatDiagnostic(`reconnect-${bridgeUser}-${roomIdParam || DEFAULT_ROOM_ID}`, true);
+        .then((info) => {
+          if (info && info.roomId) {
+            state.activeRoomId = info.roomId;
           }
         })
-        .catch(() => {
-          if (state.chatHistory.length === 0 && idleSec > 12) {
-            reportChatDiagnostic("diagnostics-fetch-failed", true);
-          }
-        });
-    }
+        .catch(() => {});
 
-    async function updateChat(targetUser = DEFAULT_USER, targetRoomId = DEFAULT_ROOM_ID) {
-      if (state.isPollingChat) return;
-      state.isPollingChat = true;
+      updateChat(state.activeUsername, state.activeRoomId).catch(() => {});
+      state.chatPollTimer = setInterval(() => {
+        updateChat(state.activeUsername, state.activeRoomId).catch(() => {});
+      }, 700);
 
-      try {
-        const qs = new URLSearchParams({
-          after: String(state.lastMessageId || 0),
-          user: targetUser
-        });
-        if (targetRoomId) {
-          qs.set("room", targetRoomId);
-        }
-
-        const apiUrl = resolveApiUrl(`/api/chat/messages?${qs.toString()}`);
-        const response = await fetch(apiUrl, { cache: "no-store" }).catch(() => null);
-        if (!response || !response.ok) {
-          return;
-        }
-        const contentType = response.headers.get("content-type") || "";
-        const rawText = await response.text().catch(() => "");
-        if (!contentType.includes("application/json") && rawText.trim().startsWith("<")) {
-          return;
-        }
-
-        const data = JSON.parse(rawText);
-        if (!data || data.ok === false) {
-          return;
-        }
-
-        if (typeof data.lastId === "number" && data.lastId > state.lastMessageId && (!Array.isArray(data.messages) || data.messages.length === 0)) {
-          state.lastMessageId = data.lastId;
-        }
-
-        const messages = Array.isArray(data.messages) ? data.messages : [];
-        for (const message of messages) {
-          if (!message) continue;
-          const msgId = Number(message.id || 0);
-          processIncomingChat(
-            message.username || message.nickname || message.uniqueId || "Зритель",
-            message.comment || message.message || message.text || "",
-            message.avatar || message.profilePictureUrl || "",
-            msgId ? `http-msg-${msgId}` : ""
-          );
-          if (msgId > state.lastMessageId) {
-            state.lastMessageId = msgId;
-          }
-        }
-      } catch (error) {
-        // Игнорируем сетевые ошибки при фоновом опросе в предпросмотре
-      } finally {
-        state.isPollingChat = false;
-      }
-    }
-
-    window.addEventListener("load", () => {
-      const params = new URLSearchParams(window.location.search);
-
-      const customTime = parseInt(params.get("time"), 10);
-      if (customTime && customTime >= 15 && customTime <= 600) {
-        state.roundDuration = customTime;
-      }
-
-      renderLeaderboard();
-      updateChatCounter();
-      startNewRound();
-      connectBroadcastBridge();
-
-      document.addEventListener("pointerdown", () => sound.init(), { once: true });
-
-      window.addEventListener("message", (event) => {
-        const payload = event.data;
-        if (!payload) return;
-        if (payload.type === "tiktok-chat" && payload.comment) {
-          processIncomingChat(payload.nickname || payload.uniqueId || payload.user, payload.comment, payload.avatar, payload.msgId || "");
-        } else if (payload.event === "chat" && payload.data) {
-          const d = payload.data;
-          const comment = d.comment || d.message || d.text;
-          if (comment) {
-            processIncomingChat(
-              d.nickname || d.uniqueId || d.user?.nickname,
-              comment,
-              d.profilePictureUrl || d.user?.profilePictureUrl,
-              d.msgId || d.id || ""
-            );
-          }
-        }
-      });
-
-      window.addEventListener("storage", (event) => {
-        if (event.key !== "fortixzp_flag_chat_msg" || !event.newValue) return;
-        try {
-          const payload = JSON.parse(event.newValue);
-          if (payload && payload.comment) {
-            processIncomingChat(
-              payload.nickname || payload.uniqueId || payload.user,
-              payload.comment,
-              payload.avatar,
-              payload.msgId || ""
-            );
-          }
-        } catch (e) {}
-      });
-
-      const bridgeUser = (params.get("username") || params.get("user") || DEFAULT_USER).replace(/^@/, "").trim();
-      const roomIdParam = (params.get("room") || DEFAULT_ROOM_ID).trim();
-
-      if (bridgeUser && window.location.protocol !== "blob:") {
-        updateChat(bridgeUser, roomIdParam).catch(() => {});
-        if (state.chatPollTimer) {
-          clearInterval(state.chatPollTimer);
-        }
-        state.chatPollTimer = setInterval(() => {
-          updateChat(bridgeUser, roomIdParam).catch(() => {});
-        }, 700);
-
-        setTimeout(() => {
-          try {
-            runChatDiagnosticsAndFix(bridgeUser, roomIdParam);
-          } catch (e) {}
-        }, 8000);
-
-        setInterval(() => {
-          try {
-            runChatDiagnosticsAndFix(bridgeUser, roomIdParam);
-          } catch (e) {}
-          fetch(resolveApiUrl("/health"), { cache: "no-store" }).catch(() => {});
-        }, 5000);
-      }
+      state.statusPollTimer = setInterval(() => {
+        fetch(resolveApiUrl(`/api/status?user=${encodeURIComponent(state.activeUsername)}`), {
+          cache: "no-store"
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((st) => {
+            if (st && st.roomId) {
+              state.activeRoomId = st.roomId;
+            }
+          })
+          .catch(() => {});
+      }, 5000);
     });
   </script>
 </body>
