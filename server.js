@@ -19,6 +19,20 @@ let nextMessageId = 1;
 let runtimeDefaultRoomId = DEFAULT_ROOM_ID;
 // Отметка времени последней авто-проверки комнаты
 let lastRoomCheckTs = 0;
+// Текущее состояние игры Flags Studio для GET /api/game
+const gameState = {
+  username: DEFAULT_USERNAME,
+  roomId: DEFAULT_ROOM_ID,
+  round: 1,
+  phase: "PLAYING",
+  timeLeft: 90,
+  attempts: 0,
+  countryCode: null,
+  countryName: null,
+  winner: null,
+  leaderboard: [],
+  updatedAt: Date.now()
+};
 // Метрики для диагностики доставки сообщений и ошибок
 const diagnostics = {
   startedAt: Date.now(),
@@ -132,6 +146,7 @@ function buildDiagnosticsReport() {
     transport: "http-polling",
     defaultUser: DEFAULT_USERNAME,
     runtimeDefaultRoomId,
+    game: gameState,
     queueSize: chatMessageQueue.length,
     latestMessageId: nextMessageId - 1,
     secSinceLastChat,
@@ -225,6 +240,8 @@ async function refreshRoomIdAutomatically(username = DEFAULT_USERNAME) {
   if (foundRoomId) {
     const prevRoomId = runtimeDefaultRoomId;
     runtimeDefaultRoomId = foundRoomId;
+    gameState.roomId = foundRoomId;
+    gameState.updatedAt = Date.now();
 
     const targetKey = `${cleanUser}:${foundRoomId}`;
     const currentActive = activeRooms.get(targetKey);
@@ -423,30 +440,121 @@ function ensureTikTokListener(username, presetRoomId = "") {
 
 // Основной эндпоинт HTTP-опроса новых сообщений с уникальным ID
 app.get("/api/chat/messages", (req, res) => {
-  diagnostics.totalHttpPolls += 1;
-  const afterId = parseInt(req.query.after || "0", 10) || 0;
-  const userFilter = (req.query.user || "").replace(/^@/, "").trim().toLowerCase();
-  const roomIdParam = (req.query.room || "").trim();
+// Статус подключения сервера и активного TikTok LIVE потока
+app.get("/api/status", (req, res) => {
+  const requestedUser = (req.query.user || req.query.username || gameState.username || DEFAULT_USERNAME)
+    .replace(/^@/, "")
+    .trim()
+    .toLowerCase();
 
-  if (userFilter) {
-    ensureTikTokListener(userFilter, roomIdParam || (userFilter === DEFAULT_USERNAME.toLowerCase() ? runtimeDefaultRoomId : ""));
-  }
-
-  const messages = chatMessageQueue.filter((m) => {
-    if (m.id <= afterId) return false;
-    if (userFilter && m.user && m.user !== userFilter && m.user !== DEFAULT_USERNAME.toLowerCase()) {
-      return false;
-    }
-    return true;
+  const roomsList = [];
+  activeRooms.forEach((val, key) => {
+    roomsList.push({
+      key,
+      connected: Boolean(val.connected),
+      roomId: val.currentRoomId || "",
+      lastError: val.lastError || null,
+      connectAttempts: val.connectAttempts || 0,
+      lastConnectedAt: val.lastConnectedAt || null
+    });
   });
+
+  const activeForUser = roomsList.find(
+    (r) => r.key === requestedUser || r.key.startsWith(`${requestedUser}:`)
+  );
 
   res.status(200).json({
     ok: true,
-    after: afterId,
-    lastId: nextMessageId - 1,
-    count: messages.length,
-    messages
+    transport: "http-polling",
+    username: requestedUser,
+    roomId: activeForUser?.roomId || runtimeDefaultRoomId || "",
+    connected: Boolean(activeForUser?.connected),
+    lastError: activeForUser?.lastError || null,
+    latestMessageId: nextMessageId - 1,
+    queueSize: chatMessageQueue.length,
+    secSinceLastChat: diagnostics.lastChatReceivedAt
+      ? Math.round((Date.now() - diagnostics.lastChatReceivedAt) / 1000)
+      : null,
+    rooms: roomsList
   });
+});
+
+// Текущая страна и состояние игры (чтение и синхронизация с оверлеем)
+app.get("/api/game", (req, res) => {
+  res.status(200).json({
+    ok: true,
+    game: gameState
+  });
+});
+
+app.post("/api/game", (req, res) => {
+  const body = req.body || {};
+  if (typeof body.username === "string" && body.username.trim()) {
+    gameState.username = body.username.replace(/^@/, "").trim().toLowerCase();
+  }
+  if (typeof body.roomId === "string") {
+    gameState.roomId = body.roomId.trim();
+  }
+  if (typeof body.round === "number") gameState.round = body.round;
+  if (typeof body.phase === "string") gameState.phase = body.phase;
+  if (typeof body.timeLeft === "number") gameState.timeLeft = body.timeLeft;
+  if (typeof body.attempts === "number") gameState.attempts = body.attempts;
+  if ("countryCode" in body) gameState.countryCode = body.countryCode || null;
+  if ("countryName" in body) gameState.countryName = body.countryName || null;
+  if ("winner" in body) gameState.winner = body.winner || null;
+  if (Array.isArray(body.leaderboard)) {
+    gameState.leaderboard = body.leaderboard.slice(0, 20);
+  }
+  gameState.updatedAt = Date.now();
+
+  res.status(200).json({
+    ok: true,
+    game: gameState
+  });
+});
+
+// Подключение TikTok-аккаунта с автоматическим поиском Room ID
+app.post("/api/connect", async (req, res) => {
+  const body = req.body || {};
+  const rawUser = String(body.username || body.user || gameState.username || DEFAULT_USERNAME)
+    .replace(/^@/, "")
+    .trim()
+    .toLowerCase();
+
+  if (!rawUser) {
+    return res.status(400).json({ ok: false, error: "Не указан username TikTok-аккаунта" });
+  }
+
+  try {
+    gameState.username = rawUser;
+    gameState.updatedAt = Date.now();
+
+    for (const [key, room] of activeRooms.entries()) {
+      if (key === rawUser || key.startsWith(`${rawUser}:`)) {
+        clearTimeout(room.retryTimer);
+        try { room.connection?.disconnect(); } catch (e) {}
+        activeRooms.delete(key);
+      }
+    }
+
+    const resolvedRoomId = await resolveRoomIdByUsername(rawUser);
+    if (resolvedRoomId) {
+      runtimeDefaultRoomId = resolvedRoomId;
+      gameState.roomId = resolvedRoomId;
+    }
+
+    ensureTikTokListener(rawUser, resolvedRoomId || "");
+
+    return res.status(200).json({
+      ok: true,
+      username: rawUser,
+      roomId: resolvedRoomId || "",
+      status: resolvedRoomId ? "connecting" : "waiting-for-live"
+    });
+  } catch (err) {
+    recordError("api.connect", err);
+    return res.status(500).json({ ok: false, error: err?.message || "Ошибка подключения аккаунта" });
+  }
 });
 
 // Эндпоинт для внешнего моста / тестирования чата
