@@ -95,13 +95,14 @@
       color: #26051f;
       font-family: 'Montserrat', sans-serif;
       font-weight: 900;
-      border-radius: 10px;
+      border-radius: 9px;
       box-shadow: 0 3px 0 #b84d98, 0 5px 12px rgba(0, 0, 0, 0.35);
       transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.3s ease;
       display: flex;
       align-items: center;
       justify-content: center;
-      flex-shrink: 0;
+      flex: 0 1 auto;
+      min-width: 0;
       line-height: 1;
     }
 
@@ -608,28 +609,26 @@
       container.innerHTML = "";
 
       const fullWord = state.currentCountry.name;
-      // Разбиваем по словам (например, «ЮЖНАЯ» и «КОРЕЯ» пойдут на 2 аккуратные строки)
       const words = fullWord.split(" ");
       const longestWordLen = Math.max(...words.map(w => w.length));
 
-      // Подбираем размер плиток под самое длинное слово, чтобы 100% влезало в ширину карточки
-      let tileStyle = "width:34px;height:42px;font-size:18px;";
-      let gapClass = "gap-1.5";
-      if (longestWordLen >= 13) {
-        tileStyle = "width:22px;height:30px;font-size:12px;border-radius:7px;";
-        gapClass = "gap-0.5";
-      } else if (longestWordLen >= 11) {
-        tileStyle = "width:25px;height:34px;font-size:14px;border-radius:8px;";
-        gapClass = "gap-1";
-      } else if (longestWordLen >= 9) {
-        tileStyle = "width:30px;height:38px;font-size:16px;border-radius:9px;";
-        gapClass = "gap-1";
-      }
+      // Вычисляем реальную доступную ширину контейнера, чтобы буквы 100% не вылезали за экран
+      const stageWidth = document.getElementById("stream-stage")?.clientWidth || 360;
+      const availableWidth = Math.max(240, (container.clientWidth || (stageWidth - 36)) - 8);
+      const gapPx = longestWordLen >= 12 ? 3 : longestWordLen >= 9 ? 4 : 6;
+      const maxTileWidth = Math.floor((availableWidth - gapPx * (longestWordLen - 1)) / longestWordLen);
+
+      const tileWidth = Math.max(16, Math.min(34, maxTileWidth));
+      const tileHeight = Math.round(tileWidth * 1.24);
+      const fontSize = Math.max(10, Math.min(18, Math.floor(tileWidth * 0.56)));
+      const radius = tileWidth <= 22 ? 6 : 9;
+      const tileStyle = `width:${tileWidth}px;height:${tileHeight}px;font-size:${fontSize}px;border-radius:${radius}px;`;
 
       let globalIdx = 0;
       words.forEach((wordPart, wIdx) => {
         const row = document.createElement("div");
-        row.className = `flex items-center justify-center ${gapClass} max-w-full`;
+        row.className = "flex items-center justify-center w-full max-w-full overflow-hidden";
+        row.style.gap = `${gapPx}px`;
 
         wordPart.split("").forEach((char) => {
           const currentIdx = globalIdx;
@@ -649,7 +648,7 @@
 
         container.appendChild(row);
         if (wIdx < words.length - 1) {
-          globalIdx += 1; // учитываем пробел в общем индексе
+          globalIdx += 1;
         }
       });
     }
@@ -985,11 +984,16 @@
       } else {
         const wsParam = params.get("ws");
         const targetUser = params.get("user") || "";
+        const targetRoom = params.get("room") || "";
         let wsUrl = wsParam;
         if (!wsUrl) {
           if (window.location.protocol.startsWith("http")) {
             const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-            wsUrl = `${proto}//${window.location.host}${targetUser ? `?user=${encodeURIComponent(targetUser)}` : ""}`;
+            const qs = new URLSearchParams();
+            if (targetUser) qs.set("user", targetUser);
+            if (targetRoom) qs.set("room", targetRoom);
+            const queryStr = qs.toString();
+            wsUrl = `${proto}//${window.location.host}${queryStr ? `?${queryStr}` : ""}`;
           } else {
             wsUrl = "ws://localhost:21213";
           }
