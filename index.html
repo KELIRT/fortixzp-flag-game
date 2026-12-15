@@ -623,6 +623,46 @@
       });
     }
 
+    function launchConfetti() {
+      const canvas = document.getElementById("confetti-canvas");
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      canvas.width = canvas.clientWidth || 460;
+      canvas.height = canvas.clientHeight || 820;
+
+      const colors = ["#ff9ce3", "#ff4d6d", "#ffd166", "#06d6a0", "#ffffff"];
+      const particles = Array.from({ length: 55 }, () => ({
+        x: Math.random() * canvas.width,
+        y: -20 - Math.random() * 120,
+        r: 4 + Math.random() * 5,
+        d: Math.random() * 6 + 2,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        tilt: Math.random() * 10 - 5
+      }));
+
+      let frame = 0;
+      const maxFrames = 90;
+
+      function draw() {
+        frame += 1;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        particles.forEach((p) => {
+          p.y += p.d;
+          p.x += Math.sin(frame * 0.08 + p.tilt) * 1.6;
+          ctx.fillStyle = p.color;
+          ctx.fillRect(p.x, p.y, p.r, p.r * 0.7);
+        });
+        if (frame < maxFrames) {
+          requestAnimationFrame(draw);
+        } else {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+      }
+      requestAnimationFrame(draw);
+    }
+
     function startIntermission(winnerInfo = null) {
       state.phase = "INTERMISSION";
       state.nextRoundCountdown = 10;
@@ -875,19 +915,19 @@
         };
 
         ws.onclose = () => {
-        reportChatDiagnostic(`WebSocket закрыт (${targetUser}). Переподключаем...`, true);
-        state.wsReconnectTimer = setTimeout(() => {
-          connectServerWebSocket(targetUser, targetRoomId);
-        }, 3000);
-      };
+          reportChatDiagnostic(`WebSocket закрыт (${targetUser}). Переподключаем...`, true);
+          state.wsReconnectTimer = setTimeout(() => {
+            connectServerWebSocket(targetUser, targetRoomId);
+          }, 3000);
+        };
 
-      ws.onerror = () => {
-        reportChatDiagnostic(`Ошибка WebSocket-соединения с сервером (${window.location.host}).`, true);
-      };
-    } catch (e) {
-      reportChatDiagnostic(`Сбой инициализации WebSocket: ${e?.message || e}`, true);
+        ws.onerror = () => {
+          reportChatDiagnostic(`Ошибка WebSocket-соединения с сервером (${window.location.host}).`, true);
+        };
+      } catch (e) {
+        reportChatDiagnostic(`Сбой инициализации WebSocket: ${e?.message || e}`, true);
+      }
     }
-  }
 
     function clearChatDiagnosticBanner() {
       const banner = document.getElementById("chat-diag-banner");
@@ -1024,7 +1064,6 @@
         }
       });
 
-      const sioHost = params.get("sio") || "https://tiktok-chat-reader.zerody.one";
       const bridgeUser = (params.get("username") || params.get("user") || DEFAULT_USER).replace(/^@/, "").trim();
       const roomIdParam = (params.get("room") || DEFAULT_ROOM_ID).trim();
 
