@@ -263,45 +263,6 @@ async function refreshRoomIdAutomatically(username = DEFAULT_USERNAME) {
   }
   return fallbackRoomId;
 }
-    });
-    const html = await res.text();
-    const patterns = [
-      /"roomId"\s*:\s*"(\d{10,25})"/,
-      /room_id=(\d{10,25})/,
-      /"room_id"\s*:\s*"?(\d{10,25})"?/
-    ];
-    for (const re of patterns) {
-      const match = html.match(re);
-      if (match && match[1]) {
-        return match[1];
-      }
-    }
-  } catch (e) {
-    recordError("resolveRoomId", e);
-  }
-  return "";
-}
-
-async function refreshRoomIdAutomatically(username = DEFAULT_USERNAME) {
-  const cleanUser = String(username || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
-  const existingKey = runtimeDefaultRoomId ? `${cleanUser}:${runtimeDefaultRoomId}` : cleanUser;
-  const existing = activeRooms.get(existingKey) || activeRooms.get(cleanUser);
-  if (existing && existing.connected) {
-    return existing.currentRoomId || runtimeDefaultRoomId;
-  }
-
-  const foundRoomId = await resolveRoomIdByUsername(cleanUser);
-  if (foundRoomId) {
-    runtimeDefaultRoomId = foundRoomId;
-    ensureTikTokListener(cleanUser, foundRoomId);
-    return foundRoomId;
-  }
-
-  if (runtimeDefaultRoomId) {
-    ensureTikTokListener(cleanUser, runtimeDefaultRoomId);
-  }
-  return runtimeDefaultRoomId;
-}
 
 // Автоматическая попытка восстановления подключения при зависании или ошибке
 async function attemptAutoHeal(reason = "diagnostic-check") {
