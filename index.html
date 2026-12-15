@@ -170,7 +170,10 @@
           <span class="text-[11px] font-extrabold uppercase tracking-wider text-pink-200/80">
             Чат (<span id="chat-count">0</span>)
           </span>
-          <span id="live-dot" class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>
+          <div class="flex items-center gap-1.5">
+            <span id="sse-badge" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/10 text-pink-200/75">SSE...</span>
+            <span id="live-dot" class="w-2 h-2 rounded-full bg-amber-400 inline-block"></span>
+          </div>
         </div>
         <div id="chat-list" class="flex-1 overflow-y-auto custom-scroll flex flex-col gap-1.5 text-xs"></div>
       </section>
@@ -475,8 +478,13 @@
       }
 
       const liveDot = document.getElementById("live-dot");
+      const sseBadge = document.getElementById("sse-badge");
       if (liveDot) {
         liveDot.className = "w-2 h-2 rounded-full bg-emerald-400 inline-block";
+      }
+      if (sseBadge) {
+        sseBadge.textContent = "LIVE";
+        sseBadge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300";
       }
 
       state.activeUsers.add(playerKey);
@@ -566,10 +574,15 @@
       state.sseSource = es;
 
       const liveDot = document.getElementById("live-dot");
+      const sseBadge = document.getElementById("sse-badge");
 
       es.onopen = () => {
         if (liveDot) {
           liveDot.className = "w-2 h-2 rounded-full bg-emerald-400 inline-block";
+        }
+        if (sseBadge) {
+          sseBadge.textContent = "SSE OK";
+          sseBadge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300";
         }
         // При открытии или восстановлении потока добираем историю на случай пропущенных событий
         updateChat(state.activeUsername, state.activeRoomId).catch(() => {});
@@ -595,6 +608,10 @@
       es.onerror = () => {
         if (liveDot) {
           liveDot.className = "w-2 h-2 rounded-full bg-amber-400 inline-block";
+        }
+        if (sseBadge) {
+          sseBadge.textContent = "RETRY";
+          sseBadge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300";
         }
       };
     }
