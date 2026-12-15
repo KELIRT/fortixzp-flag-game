@@ -164,6 +164,12 @@ function ensureTikTokListener(username, explicitRoomId = "") {
 
   if (!cleanUser || activeRooms.has(roomKey)) return;
 
+  // На облачных IP Render прямой запрос roomId без room_id часто блокируется TikTok.
+  // Подключаемся автоматически только если задан явный Room ID (через /set-room, ?room= или ROOM_ID).
+  if (!cleanRoomId) {
+    return;
+  }
+
   const roomState = {
     connection: null,
     retryTimer: null,
@@ -306,5 +312,7 @@ wss.on("connection", (ws, req) => {
 
 server.listen(PORT, () => {
   console.log(`🚀 Публичный сервер игры запущен на порту ${PORT} (аккаунт по умолчанию: @${DEFAULT_USERNAME})`);
-  ensureTikTokListener(DEFAULT_USERNAME);
+  if (runtimeDefaultRoomId) {
+    ensureTikTokListener(DEFAULT_USERNAME, runtimeDefaultRoomId);
+  }
 });
