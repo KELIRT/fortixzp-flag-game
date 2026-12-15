@@ -440,6 +440,33 @@ function ensureTikTokListener(username, presetRoomId = "") {
 
 // Основной эндпоинт HTTP-опроса новых сообщений с уникальным ID
 app.get("/api/chat/messages", (req, res) => {
+  diagnostics.totalHttpPolls += 1;
+  const after = parseInt(req.query.after || req.query.since || "0", 10) || 0;
+  const userFilter = (req.query.user || req.query.username || "")
+    .replace(/^@/, "")
+    .trim()
+    .toLowerCase();
+
+  const messages = chatMessageQueue.filter((m) => {
+    if (after && m.id <= after) return false;
+    if (userFilter && m.user && m.user !== userFilter) return false;
+    return true;
+  });
+
+  const latestMessageId =
+    messages.length > 0
+      ? Math.max(after, ...messages.map((m) => Number(m.id) || 0))
+      : Math.max(after, nextMessageId - 1);
+
+  res.status(200).json({
+    ok: true,
+    now: Date.now(),
+    after,
+    latestMessageId,
+    messages
+  });
+});
+
 // Статус подключения сервера и активного TikTok LIVE потока
 app.get("/api/status", (req, res) => {
   const requestedUser = (req.query.user || req.query.username || gameState.username || DEFAULT_USERNAME)
