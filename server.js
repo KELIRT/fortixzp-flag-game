@@ -13,7 +13,23 @@ const express = require("express");
 const http = require("http");
 const path = require("path");
 const WebSocket = require("ws");
-const { WebcastPushConnection } = require("tiktok-live-connector");
+
+// Универсальный загрузчик tiktok-live-connector (поддержка v1.x и v2.x, CommonJS и ESM)
+let cachedConnectorClass = null;
+async function getTikTokConnectorClass() {
+  if (cachedConnectorClass) return cachedConnectorClass;
+  try {
+    const mod = require("tiktok-live-connector");
+    cachedConnectorClass = mod.TikTokLiveConnection || mod.WebcastPushConnection || mod.default?.TikTokLiveConnection || mod.default?.WebcastPushConnection;
+  } catch (err) {
+    const mod = await import("tiktok-live-connector");
+    cachedConnectorClass = mod.TikTokLiveConnection || mod.WebcastPushConnection || mod.default?.TikTokLiveConnection || mod.default?.WebcastPushConnection;
+  }
+  if (!cachedConnectorClass) {
+    throw new Error("Не удалось загрузить класс подключения из tiktok-live-connector");
+  }
+  return cachedConnectorClass;
+}
 
 // Никнейм по умолчанию — fortixzp
 const DEFAULT_USERNAME = (process.argv[2] || process.env.TIKTOK_USERNAME || "fortixzp").replace(/^@/, "").trim();
@@ -73,75 +89,85 @@ function ensureTikTokListener(username) {
     }
 
     console.log(`🔄 Подключаемся к прямому эфиру @${cleanUser}...`);
-    const tiktokLive = new WebcastPushConnection(cleanUser, {
-      processInitialData: false,
-      enableExtendedGiftInfo: false,
-      requestPollingIntervalMs: 1200,
-      clientParams: {
-        app_language: "ru-RU",
-        device_platform: "web_pc"
-      }
-    });
-    roomState.connection = tiktokLive;
+    getTikTokConnectorClass()
+      .then((ConnectorClass) => {
+        const tiktokLive = new ConnectorClass(cleanUser, {
+          processInitialData: false,
+          enableExtendedGiftInfo: false,
+          fetchAvailableGifts: false,
+          requestPollingIntervalMs: 1200,
+          clientParams: {
+            app_language: "ru-RU",
+            device_platform: "web_pc"
+          }
+        });
+        roomState.connection = tiktokLive;
 
-    tiktokLive
-      .connect()
-      .then((state) => {
-        roomState.connected = true;
-        roomState.lastError = null;
-        console.log(`✅ Успешно подключено к стриму @${cleanUser} (Room ID: ${state.roomId})`);
-        broadcastToRoom(cleanUser, {
-          event: "system",
-          message: `Чат @${cleanUser} подключён`
+        tiktokLive
+          .connect()
+          .then((state) => {
+            roomState.connected = true;
+            roomState.lastError = null;
+            console.log(`✅ Успешно подключено к стриму @${cleanUser} (Room ID: ${state?.roomId || "ok"})`);
+            broadcastToRoom(cleanUser, {
+              event: "system",
+              message: `Чат @${cleanUser} подключён`
+            });
+          })
+          .catch((err) => {
+            roomState.connected = false;
+            const msg = err?.message || String(err);
+            roomState.lastError = msg;
+            console.error(`❌ Ошибка подключения к @${cleanUser}:`, msg);
+            broadcastToRoom(cleanUser, {
+              event: "system",
+              message: msg.includes("offline") || msg.includes("LIVE")
+                ? `Стрим @${cleanUser} не в эфире`
+                : `Ошибка TikTok: ${msg.slice(0, 45)}`
+            });
+            roomState.retryTimer = setTimeout(connect, 10000);
+          });
+
+        tiktokLive.on("chat", (data) => {
+          // Поддержка полей как в v1.x, так и в v2.x библиотеки tiktok-live-connector
+          const uniqueId = data?.user?.uniqueId || data?.uniqueId || "user";
+          const nickname = data?.user?.nickname || data?.nickname || uniqueId;
+          const comment = data?.comment || "";
+          const avatar =
+            data?.user?.profilePictureUrl ||
+            data?.profilePictureUrl ||
+            data?.user?.avatarThumb?.urlList?.[0] ||
+            "";
+
+          if (!comment) return;
+
+          broadcastToRoom(cleanUser, {
+            event: "chat",
+            data: {
+              uniqueId,
+              nickname,
+              comment,
+              profilePictureUrl: avatar
+            }
+          });
+        });
+
+        tiktokLive.on("disconnected", () => {
+          roomState.connected = false;
+          console.log(`⚠️ Соединение с @${cleanUser} прервано. Переподключение через 5 сек...`);
+          roomState.retryTimer = setTimeout(connect, 5000);
+        });
+
+        tiktokLive.on("error", (err) => {
+          console.error(`Ошибка потока @${cleanUser}:`, err?.message || err);
         });
       })
-      .catch((err) => {
+      .catch((loadErr) => {
         roomState.connected = false;
-        const msg = err?.message || String(err);
-        roomState.lastError = msg;
-        console.error(`❌ Ошибка подключения к @${cleanUser}:`, msg);
-        broadcastToRoom(cleanUser, {
-          event: "system",
-          message: msg.includes("offline") || msg.includes("LIVE")
-            ? `Стрим @${cleanUser} не в эфире`
-            : `Ошибка TikTok: ${msg.slice(0, 45)}`
-        });
+        roomState.lastError = loadErr?.message || String(loadErr);
+        console.error("❌ Ошибка инициализации библиотеки:", roomState.lastError);
         roomState.retryTimer = setTimeout(connect, 10000);
       });
-
-    tiktokLive.on("chat", (data) => {
-      // Поддержка полей как в v1.x, так и в v2.x библиотеки tiktok-live-connector
-      const uniqueId = data?.user?.uniqueId || data?.uniqueId || "user";
-      const nickname = data?.user?.nickname || data?.nickname || uniqueId;
-      const comment = data?.comment || "";
-      const avatar =
-        data?.user?.profilePictureUrl ||
-        data?.profilePictureUrl ||
-        data?.user?.avatarThumb?.urlList?.[0] ||
-        "";
-
-      if (!comment) return;
-
-      broadcastToRoom(cleanUser, {
-        event: "chat",
-        data: {
-          uniqueId,
-          nickname,
-          comment,
-          profilePictureUrl: avatar
-        }
-      });
-    });
-
-    tiktokLive.on("disconnected", () => {
-      roomState.connected = false;
-      console.log(`⚠️ Соединение с @${cleanUser} прервано. Переподключение через 5 сек...`);
-      roomState.retryTimer = setTimeout(connect, 5000);
-    });
-
-    tiktokLive.on("error", (err) => {
-      console.error(`Ошибка потока @${cleanUser}:`, err?.message || err);
-    });
   };
 
   connect();
