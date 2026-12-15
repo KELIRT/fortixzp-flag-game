@@ -384,6 +384,9 @@
       intermissionTimer: null,
       socketIo: null,
       broadcastChannel: null,
+      obsFrame: null,
+      obsObserver: null,
+      seenObsMessages: new Set(),
       lastSystemMsg: ""
     };
 
@@ -787,6 +790,101 @@
       } catch (e) {}
     }
 
+    function parseObsNodeText(node) {
+      if (!node) return null;
+      const raw = (node.innerText || node.textContent || "").trim();
+      if (!raw || raw.length > 220) return null;
+
+      // Игнорируем служебные баннеры/статусы
+      if (/Я делаю Свой Сервис|Это Тест|IP заблокирован|fetchRoomIdRoute/i.test(raw)) {
+        return null;
+      }
+
+      const lines = raw
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      if (lines.length >= 2) {
+        const user = lines[0].replace(/:$/, "").trim();
+        const msg = lines.slice(1).join(" ").trim();
+        if (user && msg) return { user, msg };
+      }
+
+      const colonIdx = raw.indexOf(":");
+      if (colonIdx > 0 && colonIdx < 40) {
+        const user = raw.slice(0, colonIdx).trim();
+        const msg = raw.slice(colonIdx + 1).trim();
+        if (user && msg) return { user, msg };
+      }
+
+      return null;
+    }
+
+    function connectObsBridge(obsUrl, targetUser) {
+      try {
+        if (state.obsObserver) {
+          state.obsObserver.disconnect();
+          state.obsObserver = null;
+        }
+        if (state.obsFrame && state.obsFrame.parentNode) {
+          state.obsFrame.parentNode.removeChild(state.obsFrame);
+        }
+
+        const iframe = document.createElement("iframe");
+        iframe.src = obsUrl;
+        iframe.title = "TikTok Chat Bridge";
+        iframe.setAttribute(
+          "style",
+          "position:fixed;width:420px;height:420px;left:-9999px;top:-9999px;opacity:0;pointer-events:none;border:0;"
+        );
+        document.body.appendChild(iframe);
+        state.obsFrame = iframe;
+
+        const showStatusOnce = (msg) => {
+          if (!msg || state.lastSystemMsg === msg) return;
+          state.lastSystemMsg = msg;
+          appendChatMessage("Система", msg, getAvatarUrl("S"), false);
+        };
+
+        iframe.addEventListener("load", () => {
+          try {
+            const doc = iframe.contentDocument || iframe.contentWindow?.document;
+            if (!doc || !doc.body) return;
+
+            const scanDocument = () => {
+              const candidates = doc.querySelectorAll("div, p, span, li");
+              candidates.forEach((el) => {
+                if (el.children.length > 4) return;
+                const parsed = parseObsNodeText(el);
+                if (!parsed) return;
+                const key = `${parsed.user}::${parsed.msg}`;
+                if (state.seenObsMessages.has(key)) return;
+                state.seenObsMessages.add(key);
+                if (state.seenObsMessages.size > 400) {
+                  const firstKey = state.seenObsMessages.values().next().value;
+                  state.seenObsMessages.delete(firstKey);
+                }
+                processIncomingChat(parsed.user, parsed.msg);
+              });
+            };
+
+            scanDocument();
+            const observer = new MutationObserver(() => {
+              scanDocument();
+            });
+            observer.observe(doc.body, { childList: true, subtree: true, characterData: true });
+            state.obsObserver = observer;
+          } catch (e) {
+            // Если браузер блокирует доступ к содержимому iframe из-за cross-origin,
+            // оставляем Socket.IO и BroadcastChannel активными без падения
+          }
+        });
+
+        showStatusOnce(`Мост @${targetUser} запущен`);
+      } catch (e) {}
+    }
+
     function connectSocketIO(sioUrl, options = {}) {
       if (state.socketIo) {
         try { state.socketIo.disconnect(); } catch (e) {}
@@ -962,6 +1060,10 @@
       const sioHost = params.get("sio") || "https://tiktok-chat-reader.zerody.one";
       const bridgeUser = (params.get("username") || params.get("user") || DEFAULT_BRIDGE_USER).replace(/^@/, "").trim();
       const bridgeToken = (params.get("token") || DEFAULT_BRIDGE_TOKEN).trim();
+      const defaultObsUrl = `https://tiktok-chat-reader.zerody.one/obs.html?username=${encodeURIComponent(bridgeUser)}&showLikes=0&showChats=1&showGifts=0&showFollows=0&showJoins=0&bgColor=rgb(24,23,28)&fontColor=rgb(227,229,235)&fontSize=1.3em${bridgeToken ? `&token=${encodeURIComponent(bridgeToken)}` : ""}`;
+      const obsUrl = params.get("obs") || defaultObsUrl;
+
+      connectObsBridge(obsUrl, bridgeUser);
 
       connectSocketIO(sioHost, {
         username: bridgeUser,
