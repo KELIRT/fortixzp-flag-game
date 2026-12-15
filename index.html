@@ -474,6 +474,11 @@
         state.seenChatIds.delete(first);
       }
 
+      const liveDot = document.getElementById("live-dot");
+      if (liveDot) {
+        liveDot.className = "w-2 h-2 rounded-full bg-emerald-400 inline-block";
+      }
+
       state.activeUsers.add(playerKey);
       let wonThisMsg = false;
 
@@ -548,11 +553,25 @@
         .trim()
         .toLowerCase();
       const room = (params.get("room") || "").trim();
+      const isDemo = params.get("demo") === "1";
 
       state.activeUsername = user || DEFAULT_USER;
       state.activeRoomId = room;
 
       startRound(1);
+
+      if (isDemo) {
+        const demoUsers = ["Артём", "София", "Максим", "Дарья"];
+        let step = 0;
+        setInterval(() => {
+          if (state.phase !== "PLAYING" || !state.currentCountry) return;
+          const actor = demoUsers[step % demoUsers.length];
+          step += 1;
+          const guess = step % 4 === 0 ? state.currentCountry.name : "Бразилия";
+          processIncomingChat(actor, guess, "", `demo-${Date.now()}-${step}`);
+        }, 2600);
+        return;
+      }
 
       if (window.location.protocol === "blob:") return;
 
