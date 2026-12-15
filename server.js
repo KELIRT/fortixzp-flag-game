@@ -192,13 +192,53 @@ function broadcastToRoom(roomKey, payload) {
   });
 }
 
-// Подключение к живому чату TikTok по явным параметрам
+// Попытка получить Room ID напрямую по юзернейму (с домашнего ПК или локального запуска)
+async function resolveRoomIdByUsername(username) {
+  const cleanUser = String(username || "").replace(/^@/, "").trim();
+  if (!cleanUser) return "";
+
+  try {
+    const { ConnectorClass } = await getTikTokModule();
+    const tempConn = new ConnectorClass(cleanUser, {
+      processInitialData: false,
+      enableExtendedGiftInfo: false
+    });
+    if (typeof tempConn.fetchRoomId === "function") {
+      const id = await tempConn.fetchRoomId();
+      if (id) return String(id).trim();
+    }
+  } catch (e) {}
+
+  // Резервный парсинг публичной страницы стрима по юзернейму
+  try {
+    const res = await fetch(`https://www.tiktok.com/@${encodeURIComponent(cleanUser)}/live`, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7"
+      }
+    });
+    if (res.ok) {
+      const html = await res.text();
+      const match =
+        html.match(/"roomId"\s*:\s*"(\d{15,22})"/) ||
+        html.match(/"room_id"\s*:\s*"(\d{15,22})"/) ||
+        html.match(/room_id=(\d{15,22})/);
+      if (match && match[1]) {
+        return match[1].trim();
+      }
+    }
+  } catch (e) {}
+
+  return "";
+}
+
+// Подключение к живому чату TikTok по юзернейму (и опционально по Room ID)
 function ensureTikTokListener(username, explicitRoomId = "") {
   const cleanUser = (username || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
-  const cleanRoomId = (explicitRoomId || (cleanUser === DEFAULT_USERNAME.toLowerCase() ? runtimeDefaultRoomId : "")).trim();
+  const presetRoomId = (explicitRoomId || (cleanUser === DEFAULT_USERNAME.toLowerCase() ? runtimeDefaultRoomId : "")).trim();
   const roomKey = explicitRoomId ? `${cleanUser}:${cleanRoomId}` : cleanUser;
 
-  if (!cleanUser || activeRooms.has(roomKey) || !cleanRoomId) {
+  if (!cleanUser || activeRooms.has(roomKey)) {
     return;
   }
 
@@ -210,8 +250,20 @@ function ensureTikTokListener(username, explicitRoomId = "") {
   };
   activeRooms.set(roomKey, roomState);
 
-  const connect = () => {
-    console.log(`🔄 Подключаемся к прямому эфиру @${cleanUser} (Room ID: ${cleanRoomId})...`);
+  const connect = async () => {
+    let targetRoomId = presetRoomId;
+    if (!targetRoomId) {
+      targetRoomId = await resolveRoomIdByUsername(cleanUser);
+    }
+
+    if (!targetRoomId) {
+      roomState.connected = false;
+      roomState.lastError = `Не удалось получить Room ID по @${cleanUser} с сервера`;
+      roomState.retryTimer = setTimeout(connect, 15000);
+      return;
+    }
+
+    console.log(`🔄 Подключаемся к прямому эфиру @${cleanUser} (Room ID: ${targetRoomId})...`);
     getTikTokModule()
       .then(({ ConnectorClass, WebcastEvent, ControlEvent }) => {
         const options = {
@@ -234,11 +286,11 @@ function ensureTikTokListener(username, explicitRoomId = "") {
         roomState.connection = tiktokLive;
 
         tiktokLive
-          .connect(cleanRoomId)
+          .connect(targetRoomId)
           .then((state) => {
             roomState.connected = true;
             roomState.lastError = null;
-            const resolvedId = state?.roomId || cleanRoomId || "ok";
+            const resolvedId = state?.roomId || targetRoomId || "ok";
             console.log(`✅ Успешно подключено к стриму @${cleanUser} (Room ID: ${resolvedId})`);
             broadcastToRoom(roomKey, {
               event: "system",
@@ -314,7 +366,5 @@ wss.on("connection", (ws, req) => {
 
 server.listen(PORT, () => {
   console.log(`🚀 Сервер запущен на порту ${PORT} (аккаунт по умолчанию: @${DEFAULT_USERNAME})`);
-  if (runtimeDefaultRoomId) {
-    ensureTikTokListener(DEFAULT_USERNAME, runtimeDefaultRoomId);
-  }
+  ensureTikTokListener(DEFAULT_USERNAME, runtimeDefaultRoomId);
 });
