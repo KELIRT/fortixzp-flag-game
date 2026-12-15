@@ -10,6 +10,8 @@ const DEFAULT_API_KEY = (process.env.EULER_API_KEY || process.env.TIKTOK_API_KEY
 const app = express();
 const server = http.createServer(app);
 
+app.use(express.json());
+
 // Активные подключения к комнатам TikTok
 const activeRooms = new Map();
 // Очередь сообщений чата с монотонным уникальным ID
@@ -353,6 +355,79 @@ function ensureTikTokListener(username, presetRoomId = "") {
         };
 
         if (DEFAULT_API_KEY) {
+          options.apiKey = DEFAULT_API_KEY;
+        }
+
+        const connection = new ConnectorClass(targetRoomId, options);
+        roomState.connection = connection;
+
+        connection.on(WebcastEvent.CHAT, (data) => {
+          const comment = data?.comment || data?.message || "";
+          if (!comment) return;
+          pushRecentChat(cleanUser, {
+            uniqueId: data?.uniqueId || data?.user?.uniqueId || "user",
+            nickname: data?.nickname || data?.user?.nickname || data?.uniqueId || "Зритель",
+            comment,
+            profilePictureUrl:
+              data?.profilePictureUrl ||
+              data?.user?.profilePictureUrl ||
+              data?.user?.avatarThumb ||
+              ""
+          });
+        });
+
+        connection.on(ControlEvent.DISCONNECTED, () => {
+          roomState.connected = false;
+          roomState.lastError = "Соединение с TikTok LIVE разорвано, переподключаемся...";
+          clearTimeout(roomState.retryTimer);
+          roomState.retryTimer = setTimeout(connect, 5000);
+        });
+
+        connection.on(ControlEvent.STREAM_END, () => {
+          roomState.connected = false;
+          roomState.lastError = "Трансляция завершена, ожидаем новый эфир...";
+          clearTimeout(roomState.retryTimer);
+          roomState.retryTimer = setTimeout(connect, 15000);
+        });
+
+        connection.on(ControlEvent.ERROR, (err) => {
+          roomState.connected = false;
+          roomState.lastError = err?.message || String(err || "Ошибка TikTok LIVE");
+          recordError("tiktok.error", err);
+        });
+
+        connection
+          .connect()
+          .then((state) => {
+            roomState.connected = true;
+            roomState.lastError = null;
+            roomState.lastConnectedAt = Date.now();
+            if (state?.roomId) {
+              roomState.currentRoomId = String(state.roomId);
+              runtimeDefaultRoomId = String(state.roomId);
+            }
+            console.log(`✅ Подключено к TikTok LIVE @${cleanUser} (roomId: ${roomState.currentRoomId})`);
+          })
+          .catch((err) => {
+            roomState.connected = false;
+            roomState.lastError = err?.message || String(err || "Не удалось подключиться");
+            recordError("tiktok.connect", err);
+            clearTimeout(roomState.retryTimer);
+            roomState.retryTimer = setTimeout(connect, 10000);
+          });
+      })
+      .catch((err) => {
+        roomState.connected = false;
+        roomState.lastError = err?.message || String(err || "Ошибка загрузки коннектора");
+        recordError("tiktok.module", err);
+        clearTimeout(roomState.retryTimer);
+        roomState.retryTimer = setTimeout(connect, 10000);
+      });
+  };
+
+  connect();
+}
+
 // Поток событий Server-Sent Events (SSE) с поддержкой Last-Event-ID и heartbeat
 app.get("/api/events", (req, res) => {
   res.writeHead(200, {
