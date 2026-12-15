@@ -52,7 +52,18 @@ const diagnostics = {
 };
 
 function recordError(source, err) {
-  const message = err?.message || String(err || "Неизвестная ошибка");
+  let message = "Неизвестная ошибка";
+  if (typeof err === "string") {
+    message = err;
+  } else if (err?.message) {
+    message = err.message;
+  } else if (err && typeof err === "object") {
+    try {
+      message = JSON.stringify(err);
+    } catch (e) {
+      message = String(err);
+    }
+  }
   diagnostics.lastError = `[${source}] ${message}`;
   diagnostics.lastErrorAt = Date.now();
   console.error(`❌ ${diagnostics.lastError}`);
@@ -182,6 +193,12 @@ async function getTikTokModule() {
         };
         if (!ConnectorClass) {
           throw new Error("Не удалось найти класс подключения в tiktok-live-connector");
+        }
+        // Отключаем резервный запрос в Euler Stream (требует Business-тариф и возвращает 401 без него)
+        if (mod.RoomIdRouteConfig) {
+          mod.RoomIdRouteConfig.skipFetchRoomIdFromEulerRoute = true;
+        } else if (mod.default?.RoomIdRouteConfig) {
+          mod.default.RoomIdRouteConfig.skipFetchRoomIdFromEulerRoute = true;
         }
         return { ConnectorClass, WebcastEvent, ControlEvent };
       })
@@ -334,7 +351,7 @@ function ensureTikTokListener(username, presetRoomId = "") {
       roomState.connected = false;
       roomState.lastError = `Не удалось получить Room ID по @${cleanUser} с сервера`;
       recordError("resolveRoomId", roomState.lastError);
-      roomState.retryTimer = setTimeout(connect, 15000);
+      roomState.retryTimer = setTimeout(connect, 20000);
       return;
     }
 
@@ -358,7 +375,13 @@ function ensureTikTokListener(username, presetRoomId = "") {
           options.apiKey = DEFAULT_API_KEY;
         }
 
-        const connection = new ConnectorClass(targetRoomId, options);
+        // Отключаем предыдущий экземпляр перед созданием нового
+        if (roomState.connection) {
+          try { roomState.connection.disconnect(); } catch (e) {}
+          roomState.connection = null;
+        }
+
+        const connection = new ConnectorClass(cleanUser, options);
         roomState.connection = connection;
 
         connection.on(WebcastEvent.CHAT, (data) => {
@@ -392,12 +415,12 @@ function ensureTikTokListener(username, presetRoomId = "") {
 
         connection.on(ControlEvent.ERROR, (err) => {
           roomState.connected = false;
-          roomState.lastError = err?.message || String(err || "Ошибка TikTok LIVE");
+          roomState.lastError = err?.message || err?.info || String(err || "Ошибка TikTok LIVE");
           recordError("tiktok.error", err);
         });
 
         connection
-          .connect()
+          .connect(targetRoomId)
           .then((state) => {
             roomState.connected = true;
             roomState.lastError = null;
@@ -413,7 +436,7 @@ function ensureTikTokListener(username, presetRoomId = "") {
             roomState.lastError = err?.message || String(err || "Не удалось подключиться");
             recordError("tiktok.connect", err);
             clearTimeout(roomState.retryTimer);
-            roomState.retryTimer = setTimeout(connect, 10000);
+            roomState.retryTimer = setTimeout(connect, 20000);
           });
       })
       .catch((err) => {
@@ -421,7 +444,7 @@ function ensureTikTokListener(username, presetRoomId = "") {
         roomState.lastError = err?.message || String(err || "Ошибка загрузки коннектора");
         recordError("tiktok.module", err);
         clearTimeout(roomState.retryTimer);
-        roomState.retryTimer = setTimeout(connect, 10000);
+        roomState.retryTimer = setTimeout(connect, 20000);
       });
   };
 
