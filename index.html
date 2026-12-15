@@ -220,7 +220,7 @@
       activeRoomId: "",
       mainTimer: null,
       intermissionTimer: null,
-      chatPollTimer: null,
+      sseSource: null,
       statusPollTimer: null
     };
 
@@ -522,7 +522,7 @@
         query.set("room", roomId || state.activeRoomId);
       }
 
-      const res = await fetch(resolveApiUrl(`/api/chat/messages?${query.toString()}`), {
+      const res = await fetch(resolveApiUrl(`/api/chat/history?${query.toString()}`), {
         cache: "no-store"
       });
       if (!res.ok) return;
@@ -544,6 +544,59 @@
           msgId
         );
       }
+    }
+
+    function connectEventStream(username, roomId = "") {
+      if (window.location.protocol === "blob:" || typeof EventSource === "undefined") return;
+      if (state.sseSource) {
+        try { state.sseSource.close(); } catch (e) {}
+        state.sseSource = null;
+      }
+
+      const query = new URLSearchParams({
+        user: username || state.activeUsername || DEFAULT_USER,
+        lastEventId: String(state.lastMessageId)
+      });
+      if (roomId || state.activeRoomId) {
+        query.set("room", roomId || state.activeRoomId);
+      }
+
+      const streamUrl = resolveApiUrl(`/api/events?${query.toString()}`);
+      const es = new EventSource(streamUrl);
+      state.sseSource = es;
+
+      const liveDot = document.getElementById("live-dot");
+
+      es.onopen = () => {
+        if (liveDot) {
+          liveDot.className = "w-2 h-2 rounded-full bg-emerald-400 inline-block";
+        }
+        // При открытии или восстановлении потока добираем историю на случай пропущенных событий
+        updateChat(state.activeUsername, state.activeRoomId).catch(() => {});
+      };
+
+      es.addEventListener("chat", (event) => {
+        try {
+          const payload = JSON.parse(event.data || "{}");
+          const msgId = Number(payload.id || event.lastEventId) || 0;
+          if (msgId > 0 && msgId <= state.lastMessageId) return;
+          if (msgId > state.lastMessageId) {
+            state.lastMessageId = msgId;
+          }
+          processIncomingChat(
+            payload.nickname || payload.username || payload.uniqueId || "Зритель",
+            payload.comment || "",
+            payload.avatar || payload.profilePictureUrl || "",
+            msgId
+          );
+        } catch (e) {}
+      });
+
+      es.onerror = () => {
+        if (liveDot) {
+          liveDot.className = "w-2 h-2 rounded-full bg-amber-400 inline-block";
+        }
+      };
     }
 
     document.addEventListener("DOMContentLoaded", () => {
@@ -585,13 +638,13 @@
           if (info && info.roomId) {
             state.activeRoomId = info.roomId;
           }
+          connectEventStream(state.activeUsername, state.activeRoomId);
         })
-        .catch(() => {});
+        .catch(() => {
+          connectEventStream(state.activeUsername, state.activeRoomId);
+        });
 
       updateChat(state.activeUsername, state.activeRoomId).catch(() => {});
-      state.chatPollTimer = setInterval(() => {
-        updateChat(state.activeUsername, state.activeRoomId).catch(() => {});
-      }, 700);
 
       state.statusPollTimer = setInterval(() => {
         fetch(resolveApiUrl(`/api/status?user=${encodeURIComponent(state.activeUsername)}`), {
@@ -599,8 +652,9 @@
         })
           .then((r) => (r.ok ? r.json() : null))
           .then((st) => {
-            if (st && st.roomId) {
+            if (st && st.roomId && st.roomId !== state.activeRoomId) {
               state.activeRoomId = st.roomId;
+              connectEventStream(state.activeUsername, state.activeRoomId);
             }
           })
           .catch(() => {});
