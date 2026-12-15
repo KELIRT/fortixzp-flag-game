@@ -429,8 +429,15 @@ function ensureTikTokListener(username, presetRoomId = "") {
 
         connection.on(ControlEvent.ERROR, (err) => {
           roomState.connected = false;
-          roomState.lastError = err?.message || err?.info || String(err || "Ошибка TikTok LIVE");
+          const errMsg = err?.message || err?.info || String(err || "Ошибка TikTok LIVE");
+          roomState.lastError = errMsg;
           recordError("tiktok.error", err);
+
+          // Если TikTok временно отвечает DEVICE_BLOCKED, ускоряем повторную попытку после короткой паузы
+          if (errMsg.includes("DEVICE_BLOCKED")) {
+            roomState.isConnecting = false;
+            scheduleRetry(15000);
+          }
         });
 
         connection
