@@ -34,6 +34,12 @@ async function getTikTokModule() {
     throw new Error("Не удалось загрузить TikTokLiveConnection из tiktok-live-connector");
   }
 
+  // Отключаем платный fallback Euler Stream для поиска roomId, чтобы не получать 401
+  const RoomIdRouteConfig = mod.RoomIdRouteConfig || mod.default?.RoomIdRouteConfig;
+  if (RoomIdRouteConfig) {
+    RoomIdRouteConfig.skipFetchRoomIdFromEulerRoute = true;
+  }
+
   cachedModule = {
     ConnectorClass,
     WebcastEvent: mod.WebcastEvent || mod.default?.WebcastEvent || { CHAT: "chat" },
@@ -42,8 +48,9 @@ async function getTikTokModule() {
   return cachedModule;
 }
 
-// Никнейм по умолчанию — fortixzp
+// Никнейм по умолчанию — fortixzp (и необязательный прямой ROOM_ID в обход блокировки IP)
 const DEFAULT_USERNAME = (process.argv[2] || process.env.TIKTOK_USERNAME || "fortixzp").replace(/^@/, "").trim();
+const DEFAULT_ROOM_ID = (process.env.ROOM_ID || "").trim();
 const PORT = process.env.PORT || 3000;
 
 const app = express();
@@ -68,19 +75,22 @@ app.get("/health", (req, res) => {
 });
 
 // Рассылка сообщений только тем окнам оверлея, которые смотрят нужный никнейм
-function broadcastToRoom(username, payload) {
+function broadcastToRoom(roomKey, payload) {
   const raw = JSON.stringify(payload);
   wss.clients.forEach((client) => {
-    if (client.readyState === WebSocket.OPEN && client.tiktokUser === username) {
+    if (client.readyState === WebSocket.OPEN && client.roomKey === roomKey) {
       client.send(raw);
     }
   });
 }
 
-// Подключение к живому чату TikTok по никнейму
-function ensureTikTokListener(username) {
+// Подключение к живому чату TikTok по никнейму или прямому roomId
+function ensureTikTokListener(username, explicitRoomId = "") {
   const cleanUser = (username || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
-  if (!cleanUser || activeRooms.has(cleanUser)) return;
+  const cleanRoomId = (explicitRoomId || (cleanUser === DEFAULT_USERNAME.toLowerCase() ? DEFAULT_ROOM_ID : "")).trim();
+  const roomKey = cleanRoomId ? `${cleanUser}:${cleanRoomId}` : cleanUser;
+
+  if (!cleanUser || activeRooms.has(roomKey)) return;
 
   const roomState = {
     connection: null,
@@ -88,24 +98,25 @@ function ensureTikTokListener(username) {
     connected: false,
     lastError: "Ожидание подключения..."
   };
-  activeRooms.set(cleanUser, roomState);
+  activeRooms.set(roomKey, roomState);
 
   const connect = () => {
     const hasViewers = Array.from(wss.clients).some(
-      (c) => c.readyState === WebSocket.OPEN && c.tiktokUser === cleanUser
+      (c) => c.readyState === WebSocket.OPEN && c.roomKey === roomKey
     );
     if (!hasViewers && cleanUser !== DEFAULT_USERNAME.toLowerCase()) {
-      activeRooms.delete(cleanUser);
+      activeRooms.delete(roomKey);
       return;
     }
 
-    console.log(`🔄 Подключаемся к прямому эфиру @${cleanUser}...`);
+    console.log(`🔄 Подключаемся к прямому эфиру @${cleanUser}${cleanRoomId ? ` (Room ID: ${cleanRoomId})` : ""}...`);
     getTikTokModule()
       .then(({ ConnectorClass, WebcastEvent, ControlEvent }) => {
         const options = {
           processInitialData: false,
           enableExtendedGiftInfo: false,
-          fetchRoomInfoOnConnect: true,
+          // Если передан прямой roomId, отключаем fetchRoomInfoOnConnect, чтобы обойти блокировку IP
+          fetchRoomInfoOnConnect: !cleanRoomId,
           webConfigOverrides: {
             DEFAULT_HTTP_CLIENT_PARAMS: {
               app_language: "ru-RU",
@@ -122,13 +133,16 @@ function ensureTikTokListener(username) {
         const tiktokLive = new ConnectorClass(cleanUser, options);
         roomState.connection = tiktokLive;
 
-        tiktokLive
-          .connect()
+        // Если передан cleanRoomId, connect(cleanRoomId) сразу входит в чат без поиска по HTML/API
+        const connectPromise = cleanRoomId ? tiktokLive.connect(cleanRoomId) : tiktokLive.connect();
+
+        connectPromise
           .then((state) => {
             roomState.connected = true;
             roomState.lastError = null;
-            console.log(`✅ Успешно подключено к стриму @${cleanUser} (Room ID: ${state?.roomId || "ok"})`);
-            broadcastToRoom(cleanUser, {
+            const resolvedId = state?.roomId || cleanRoomId || "ok";
+            console.log(`✅ Успешно подключено к стриму @${cleanUser} (Room ID: ${resolvedId})`);
+            broadcastToRoom(roomKey, {
               event: "system",
               message: `Чат @${cleanUser} подключён`
             });
@@ -138,11 +152,15 @@ function ensureTikTokListener(username) {
             const msg = err?.message || String(err);
             roomState.lastError = msg;
             console.error(`❌ Ошибка подключения к @${cleanUser}:`, msg);
-            broadcastToRoom(cleanUser, {
+            let humanMsg = `Ошибка TikTok: ${msg.slice(0, 65)}`;
+            if (msg.includes("offline") || msg.includes("LIVE") || msg.includes("UserOfflineError")) {
+              humanMsg = `Стрим @${cleanUser} не в эфире`;
+            } else if (msg.includes("SIGI_STATE") || msg.includes("fetchRoomIdRoute")) {
+              humanMsg = "IP заблокирован TikTok. Добавь ?room=ID_СТРИМА в ссылку";
+            }
+            broadcastToRoom(roomKey, {
               event: "system",
-              message: msg.includes("offline") || msg.includes("LIVE") || msg.includes("UserOfflineError")
-                ? `Стрим @${cleanUser} не в эфире`
-                : `Ошибка TikTok: ${msg.slice(0, 60)}`
+              message: humanMsg
             });
             roomState.retryTimer = setTimeout(connect, 10000);
           });
@@ -160,7 +178,7 @@ function ensureTikTokListener(username) {
 
           if (!comment) return;
 
-          broadcastToRoom(cleanUser, {
+          broadcastToRoom(roomKey, {
             event: "chat",
             data: {
               uniqueId,
@@ -189,18 +207,18 @@ function ensureTikTokListener(username) {
       });
   };
 
-  connect();
-}
-
-// Когда открывается страница оверлея, привязываем её к нужному нику
+// Когда открывается страница оверлея, привязываем её к нужному нику и roomId
 wss.on("connection", (ws, req) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
     const targetUser = (url.searchParams.get("user") || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
-    ws.tiktokUser = targetUser;
-    ensureTikTokListener(targetUser);
+    const targetRoomId = (url.searchParams.get("room") || (targetUser === DEFAULT_USERNAME.toLowerCase() ? DEFAULT_ROOM_ID : "")).trim();
+    const roomKey = targetRoomId ? `${targetUser}:${targetRoomId}` : targetUser;
 
-    const room = activeRooms.get(targetUser);
+    ws.roomKey = roomKey;
+    ensureTikTokListener(targetUser, targetRoomId);
+
+    const room = activeRooms.get(roomKey);
     if (room) {
       ws.send(JSON.stringify({
         event: "system",
@@ -210,7 +228,7 @@ wss.on("connection", (ws, req) => {
       }));
     }
   } catch (e) {
-    ws.tiktokUser = DEFAULT_USERNAME.toLowerCase();
+    ws.roomKey = DEFAULT_USERNAME.toLowerCase();
     ensureTikTokListener(DEFAULT_USERNAME);
   }
 });
