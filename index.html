@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Угадай страну — TikTok Live Оверлей</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800;900&family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -422,7 +423,8 @@
       mainTimer: null,
       intermissionTimer: null,
       botInterval: null,
-      ws: null
+      ws: null,
+      socketIo: null
     };
 
     /**
@@ -880,30 +882,25 @@
       } catch (e) {}
     }
 
-    /**
-     * =========================================================================
-     * ДЕМО-ЧАТ (ВКЛЮЧАЕТСЯ ТОЛЬКО ПРИ ?demo=1 В АДРЕСНОЙ СТРОКЕ)
-     * =========================================================================
-     */
-    function startDemoBots() {
-      const bots = [
-        { name: "Дмитрий_", avatar: "" },
-        { name: "узбек456", avatar: "" },
-        { name: "CR7_Mika", avatar: "" },
-        { name: "Марина_К", avatar: "" },
-        { name: "Артур_01", avatar: "" }
-      ];
-      const wrongGuesses = ["Германия", "Франция", "Бразилия", "Канада", "Польша", "Италия", "Япония", "Турция"];
+    function connectSocketIO(sioUrl) {
+      if (state.socketIo) {
+        try { state.socketIo.disconnect(); } catch (e) {}
+      }
+      if (typeof io === "undefined") return;
 
-      state.botInterval = setInterval(() => {
-        if (state.phase !== "PLAYING") return;
-        const bot = bots[Math.floor(Math.random() * bots.length)];
-        const shouldGuessRight = Math.random() < 0.25 && state.timeLeft < state.roundDuration - 6;
-        const msg = shouldGuessRight
-          ? state.currentCountry.name
-          : wrongGuesses[Math.floor(Math.random() * wrongGuesses.length)];
-        processIncomingChat(bot.name, msg, bot.avatar);
-      }, 2800);
+      try {
+        const socket = io(sioUrl, { transports: ["websocket", "polling"] });
+        state.socketIo = socket;
+
+        socket.on("connect", () => {
+          appendChatMessage("Система", "Socket.IO мост подключён", getAvatarUrl("S"), false);
+        });
+
+        socket.on("chat", (d) => {
+          if (!d) return;
+          processIncomingChat(d.nickname || d.uniqueId, d.comment, d.profilePictureUrl);
+        });
+      } catch (e) {}
     }
 
     /**
@@ -981,6 +978,8 @@
       // Демо-режим (?demo=1) или подключение к живому серверу чата
       if (params.get("demo") === "1") {
         startDemoBots();
+      } else if (params.get("sio")) {
+        connectSocketIO(params.get("sio"));
       } else {
         const wsParam = params.get("ws");
         const targetUser = params.get("user") || "";
