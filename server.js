@@ -2,11 +2,6 @@
  * =========================================================================
  * СЕРВЕР ИГРЫ «УГАДАЙ СТРАНУ» + ПРЯМОЕ ПОДКЛЮЧЕНИЕ К ЧАТУ TIKTOK LIVE
  * =========================================================================
- * Запуск:
- * 1. Установите Node.js (https://nodejs.org)
- * 2. В папке с файлами выполните: npm init -y && npm install express ws tiktok-live-connector
- * 3. Запустите сервер: node server.js ВАШ_НИК_В_TIKTOK
- * 4. Откройте в TikTok Live Studio ссылку: http://localhost:3000
  */
 
 const express = require("express");
@@ -48,9 +43,10 @@ async function getTikTokModule() {
   return cachedModule;
 }
 
-// Никнейм по умолчанию — fortixzp (и необязательный прямой ROOM_ID в обход блокировки IP)
+// Настройки по умолчанию
 const DEFAULT_USERNAME = (process.argv[2] || process.env.TIKTOK_USERNAME || "fortixzp").replace(/^@/, "").trim();
 const DEFAULT_ROOM_ID = (process.env.ROOM_ID || "").trim();
+const DEFAULT_API_KEY = (process.env.SIGN_API_KEY || "euler_BCRhpkxuVfjXwKcGZzLnJ9z44KWLzhTEiw545pAX2Ji").trim();
 const PORT = process.env.PORT || 3000;
 
 const app = express();
@@ -115,7 +111,6 @@ function ensureTikTokListener(username, explicitRoomId = "") {
         const options = {
           processInitialData: false,
           enableExtendedGiftInfo: false,
-          // Отключаем fetchRoomInfoOnConnect, чтобы облачный IP Render не получал ошибку 400
           fetchRoomInfoOnConnect: false,
           webConfigOverrides: {
             DEFAULT_HTTP_CLIENT_PARAMS: {
@@ -125,15 +120,13 @@ function ensureTikTokListener(username, explicitRoomId = "") {
           }
         };
 
-        // Если на Render добавлен бесплатный ключ SIGN_API_KEY (eulerstream.com), используем его
-        if (process.env.SIGN_API_KEY) {
-          options.apiKey = process.env.SIGN_API_KEY.trim();
+        if (DEFAULT_API_KEY) {
+          options.apiKey = DEFAULT_API_KEY;
         }
 
         const tiktokLive = new ConnectorClass(cleanUser, options);
         roomState.connection = tiktokLive;
 
-        // Если передан cleanRoomId, connect(cleanRoomId) сразу входит в чат без поиска по HTML/API
         const connectPromise = cleanRoomId ? tiktokLive.connect(cleanRoomId) : tiktokLive.connect();
 
         connectPromise
@@ -166,7 +159,6 @@ function ensureTikTokListener(username, explicitRoomId = "") {
           });
 
         tiktokLive.on(WebcastEvent.CHAT || "chat", (data) => {
-          // Поддержка полей как в v1.x, так и в v2.x библиотеки tiktok-live-connector
           const uniqueId = data?.user?.uniqueId || data?.uniqueId || "user";
           const nickname = data?.user?.nickname || data?.nickname || uniqueId;
           const comment = data?.comment || "";
@@ -206,6 +198,9 @@ function ensureTikTokListener(username, explicitRoomId = "") {
         roomState.retryTimer = setTimeout(connect, 10000);
       });
   };
+
+  connect();
+}
 
 // Когда открывается страница оверлея, привязываем её к нужному нику и roomId
 wss.on("connection", (ws, req) => {
