@@ -600,7 +600,9 @@
         </div>
       `;
       list.appendChild(item);
-      list.scrollTop = list.scrollHeight;
+      requestAnimationFrame(() => {
+        list.scrollTop = list.scrollHeight;
+      });
     }
 
     function isCountryGuess(comment, country) {
@@ -1034,13 +1036,6 @@
       if (bridgeUser) {
         connectServerWebSocket(bridgeUser, roomIdParam);
         syncRecentChatFromServer();
-        connectSocketIO(sioHost, {
-          username: bridgeUser,
-          query: {
-            username: bridgeUser,
-            roomId: roomIdParam
-          }
-        });
 
         setInterval(() => {
           if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
