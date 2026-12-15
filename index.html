@@ -729,7 +729,7 @@
         const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
         const qs = new URLSearchParams({ user: targetUser });
         if (targetRoomId) qs.set("room", targetRoomId);
-        const ws = new WebSocket(`${proto}//${window.location.host}/ws?${qs.toString()}`);
+        const ws = new WebSocket(`${proto}//${window.location.host}/?${qs.toString()}`);
         state.ws = ws;
 
         ws.onmessage = (event) => {
@@ -737,7 +737,13 @@
             const msg = JSON.parse(event.data);
             if (msg?.event === "chat" && msg.data) {
               const d = msg.data;
-              processIncomingChat(d.nickname || d.uniqueId, d.comment, d.profilePictureUrl);
+              processIncomingChat(
+                d.nickname || d.uniqueId,
+                d.comment || d.message || d.text,
+                d.profilePictureUrl || d.avatar
+              );
+            } else if (msg?.type === "tiktok-chat" && msg.comment) {
+              processIncomingChat(msg.nickname || msg.uniqueId || msg.user, msg.comment, msg.avatar);
             }
           } catch (e) {}
         };
