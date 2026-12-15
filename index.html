@@ -133,6 +133,14 @@
       animation: chatMsgIn 0.22s ease-out forwards;
     }
 
+    .chat-scroll::-webkit-scrollbar {
+      width: 4px;
+    }
+    .chat-scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 156, 227, 0.35);
+      border-radius: 999px;
+    }
+
     .no-scrollbar::-webkit-scrollbar {
       display: none;
     }
@@ -239,10 +247,10 @@
 
       <div class="game-card p-2.5 flex flex-col overflow-hidden">
         <div class="text-[10px] font-extrabold uppercase tracking-wider text-[#ff9ce3]/80 mb-2 flex items-center justify-between">
-          <span>ЧАТ</span>
+          <span>ЧАТ <span id="chat-total-count" class="text-white/60">(0)</span></span>
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
         </div>
-        <div id="chat-list" class="flex flex-col gap-1.5 overflow-y-auto no-scrollbar flex-1 justify-end"></div>
+        <div id="chat-list" class="flex flex-col gap-1.5 overflow-y-auto chat-scroll flex-1"></div>
       </div>
     </div>
   </div>
@@ -250,7 +258,6 @@
   <script>
     const DEFAULT_USER = "fortixzp";
     const DEFAULT_ROOM_ID = "7719534990010157876";
-    const DEFAULT_TOKEN = "d33a0278fc35b06e8390f12a76f84b41964e722a60573541c13ba95baa45443d";
 
     const COUNTRIES = [
       { code: "ua", name: "УКРАИНА", aliases: ["украина", "украини", "украину", "украйина", "укр", "ukraine"] },
@@ -362,21 +369,83 @@
       nextRoundCountdown: 10,
       attempts: 0,
       phase: "PLAYING",
+      roundWon: false,
       currentCountry: null,
       usedCodes: new Set(),
       revealedIndices: new Set(),
       players: new Map(),
       activeUsers: new Set(),
+      chatHistory: [],
       mainTimer: null,
       intermissionTimer: null,
       ws: null,
       wsReconnectTimer: null,
       socketIo: null,
-      broadcastChannel: null
+      broadcastChannel: null,
+      lastChatSyncTs: 0,
+      seenChatIds: new Set()
     };
 
     function getFlagUrl(code) {
+      return `https://flagcdn.com/${code.toLowerCase()}.svg`;
+    }
+
+    function getPngFlagUrl(code) {
       return `https://flagcdn.com/w320/${code.toLowerCase()}.png`;
+    }
+
+    function buildInlineFlagFallbackSvg(country) {
+      const code = String(country?.code || "GL").toUpperCase();
+      const name = String(country?.name || "СТРАНА").replace(/[<>&"]/g, "");
+      const svg = `
+        <svg xmlns="http://www.w3.org/2000/svg" width="320" height="213" viewBox="0 0 320 213">
+          <defs>
+            <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#5a154d"/>
+              <stop offset="100%" stop-color="#290723"/>
+            </linearGradient>
+          </defs>
+          <rect width="320" height="213" rx="14" fill="url(#bg)"/>
+          <rect x="10" y="10" width="300" height="193" rx="10" fill="none" stroke="#ff9ce3" stroke-opacity="0.55" stroke-width="2"/>
+          <text x="160" y="96" text-anchor="middle" fill="#fface7" font-family="Arial, sans-serif" font-size="44" font-weight="900">${code}</text>
+          <text x="160" y="138" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="18" font-weight="700">${name}</text>
+        </svg>
+      `.trim();
+      return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    }
+
+    function applyFlagToElement(flagImg, country) {
+      if (!flagImg || !country) return;
+      const inlineFallback = buildInlineFlagFallbackSvg(country);
+      const pngUrl = getPngFlagUrl(country.code);
+      const svgUrl = getFlagUrl(country.code);
+
+      flagImg.style.opacity = "1";
+      flagImg.style.visibility = "visible";
+      flagImg.style.display = "block";
+      flagImg.alt = `Флаг: ${country.name}`;
+
+      flagImg.onerror = () => {
+        if (flagImg.src.includes(".svg")) {
+          flagImg.src = pngUrl;
+        } else {
+          flagImg.onerror = null;
+          flagImg.src = inlineFallback;
+        }
+      };
+
+      flagImg.src = svgUrl;
+
+      setTimeout(() => {
+        if (flagImg && (!flagImg.complete || flagImg.naturalWidth === 0)) {
+          flagImg.src = pngUrl;
+          setTimeout(() => {
+            if (flagImg && (!flagImg.complete || flagImg.naturalWidth === 0)) {
+              flagImg.src = inlineFallback;
+            }
+          }, 1800);
+        }
+      }, 1800);
     }
 
     function getAvatarUrl(seed) {
@@ -499,12 +568,28 @@
         .replace(/"/g, "&quot;");
     }
 
+    function updateChatCounter() {
+      const counterEl = document.getElementById("chat-total-count");
+      if (counterEl) {
+        counterEl.textContent = `(${state.chatHistory.length})`;
+      }
+    }
+
     function appendChatMessage(user, comment, avatar, isWinnerGuess = false) {
       const list = document.getElementById("chat-list");
       if (!list) return;
 
+      state.chatHistory.push({
+        user,
+        comment,
+        avatar,
+        isWinnerGuess,
+        ts: Date.now()
+      });
+      updateChatCounter();
+
       const item = document.createElement("div");
-      item.className = `chat-item flex items-start gap-1.5 text-[11px] leading-snug rounded-xl px-2 py-1 ${
+      item.className = `chat-item flex items-start gap-1.5 text-[11px] leading-snug rounded-xl px-2 py-1 shrink-0 ${
         isWinnerGuess ? "bg-emerald-500/25 border border-emerald-400/50" : "bg-white/5"
       }`;
       item.innerHTML = `
@@ -515,10 +600,6 @@
         </div>
       `;
       list.appendChild(item);
-
-      while (list.children.length > 35) {
-        list.removeChild(list.firstChild);
-      }
       list.scrollTop = list.scrollHeight;
     }
 
@@ -532,8 +613,8 @@
 
       return candidates.some((cand) => {
         if (normComment === cand) return true;
-        if (cand.length >= 4 && tokens.includes(cand)) return true;
-        if (cand.length >= 6 && normComment.includes(cand)) return true;
+        if (cand.length >= 3 && tokens.includes(cand)) return true;
+        if (cand.length >= 5 && normComment.includes(cand)) return true;
         return false;
       });
     }
@@ -588,6 +669,7 @@
       state.attempts = 0;
       state.timeLeft = state.roundDuration;
       state.phase = "PLAYING";
+      state.roundWon = false;
       state.currentCountry = pickNextCountry();
       state.revealedIndices = new Set([0]);
 
@@ -617,11 +699,7 @@
       if (flagImg) {
         flagImg.classList.remove("flag-animate");
         void flagImg.offsetWidth;
-        flagImg.src = getFlagUrl(state.currentCountry.code);
-        flagImg.onerror = () => {
-          flagImg.onerror = null;
-          flagImg.src = `https://placehold.co/320x213/47113d/ff9ce3?text=${encodeURIComponent(state.currentCountry.name)}`;
-        };
+        applyFlagToElement(flagImg, state.currentCountry);
         flagImg.classList.add("flag-animate");
       }
       if (flagWrapper) {
@@ -656,29 +734,39 @@
         }
 
         if (state.timeLeft <= 0) {
-          clearInterval(state.mainTimer);
           sound.timeout();
           startIntermission(null);
         }
       }, 1000);
     }
 
-    function processIncomingChat(user, comment, avatar) {
+    function processIncomingChat(user, comment, avatar, msgId = "") {
       const cleanComment = String(comment || "").trim();
       if (!cleanComment) return;
 
       const playerName = String(user || "Зритель").trim() || "Зритель";
+      const dedupKey = msgId
+        ? String(msgId)
+        : `${playerName.toLowerCase()}::${cleanComment.toLowerCase()}::${Math.floor(Date.now() / 1200)}`;
+      if (state.seenChatIds.has(dedupKey)) return;
+      state.seenChatIds.add(dedupKey);
+      if (state.seenChatIds.size > 1000) {
+        const firstKey = state.seenChatIds.values().next().value;
+        state.seenChatIds.delete(firstKey);
+      }
+
       const playerAvatar = avatar || getAvatarUrl(playerName);
       state.activeUsers.add(playerName.toLowerCase());
 
       let wonThisMsg = false;
 
-      if (state.phase === "PLAYING") {
+      if (state.phase === "PLAYING" && !state.roundWon) {
         state.attempts += 1;
         const attemptsEl = document.getElementById("attempts-display");
         if (attemptsEl) attemptsEl.textContent = String(state.attempts);
 
         if (isCountryGuess(cleanComment, state.currentCountry)) {
+          state.roundWon = true;
           wonThisMsg = true;
           const speedBonus = Math.max(25, Math.round((state.timeLeft / state.roundDuration) * 100));
           const existing = state.players.get(playerName.toLowerCase()) || {
@@ -715,7 +803,7 @@
           const payload = event.data;
           if (!payload) return;
           if (payload.type === "tiktok-chat" && payload.comment) {
-            processIncomingChat(payload.nickname || payload.uniqueId || payload.user, payload.comment, payload.avatar);
+            processIncomingChat(payload.nickname || payload.uniqueId || payload.user, payload.comment, payload.avatar, payload.msgId || "");
           } else if (typeof payload === "string" && payload.trim()) {
             processIncomingChat("Зритель", payload.trim());
           }
@@ -775,7 +863,8 @@
               msg.avatar ||
               "";
 
-            processIncomingChat(userName, comment, avatarUrl);
+            const eventId = candidateData.msgId || candidateData.id || msg.id || "";
+            processIncomingChat(userName, comment, avatarUrl, eventId);
           } catch (e) {}
         };
 
@@ -809,24 +898,17 @@
           processIncomingChat(
             d.nickname || d.uniqueId || d.user?.nickname || d.user?.uniqueId,
             comment,
-            d.profilePictureUrl || d.user?.profilePictureUrl
+            d.profilePictureUrl || d.user?.profilePictureUrl,
+            d.msgId || d.id || ""
           );
         };
 
         socket.on("connect", () => {
-          socket.emit("setUniqueId", targetUser, {
-            token: options.token || undefined,
-            sessionId: options.token || undefined
-          });
+          socket.emit("setUniqueId", targetUser);
           socket.emit("join", {
             uniqueId: targetUser,
-            username: targetUser,
-            token: options.token || undefined
+            username: targetUser
           });
-          if (options.token) {
-            socket.emit("auth", options.token);
-            socket.emit("token", options.token);
-          }
         });
 
         socket.on("chat", handleChatEvent);
@@ -860,15 +942,16 @@
         vRot: (Math.random() - 0.5) * 0.25
       }));
 
-      let frames = 0;
-      function animate() {
-        frames += 1;
+      let frame = 0;
+      function draw() {
+        frame += 1;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         particles.forEach((p) => {
           p.x += p.vx;
           p.y += p.vy;
           p.vy += 0.28;
           p.rot += p.vRot;
+
           ctx.save();
           ctx.translate(p.x, p.y);
           ctx.rotate(p.rot);
@@ -876,13 +959,38 @@
           ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.65);
           ctx.restore();
         });
-        if (frames < 95) {
-          requestAnimationFrame(animate);
+        if (frame < 75) {
+          requestAnimationFrame(draw);
         } else {
           ctx.clearRect(0, 0, canvas.width, canvas.height);
         }
       }
-      requestAnimationFrame(animate);
+      draw();
+    }
+
+    function syncRecentChatFromServer() {
+      fetch(`/api/recent-chat?since=${state.lastChatSyncTs}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!data || !data.ok) return;
+          if (typeof data.now === "number" && data.now > state.lastChatSyncTs) {
+            state.lastChatSyncTs = data.now;
+          }
+          if (Array.isArray(data.messages)) {
+            data.messages.forEach((m) => {
+              if (m && typeof m.ts === "number" && m.ts > state.lastChatSyncTs) {
+                state.lastChatSyncTs = m.ts;
+              }
+              processIncomingChat(
+                m.nickname || m.uniqueId || "Зритель",
+                m.comment,
+                m.profilePictureUrl || "",
+                m.ts ? `${m.ts}::${m.nickname || ""}::${m.comment || ""}` : ""
+              );
+            });
+          }
+        })
+        .catch(() => {});
     }
 
     window.addEventListener("load", () => {
@@ -894,6 +1002,7 @@
       }
 
       renderLeaderboard();
+      updateChatCounter();
       startNewRound();
       connectBroadcastBridge();
 
@@ -903,30 +1012,33 @@
         const payload = event.data;
         if (!payload) return;
         if (payload.type === "tiktok-chat" && payload.comment) {
-          processIncomingChat(payload.nickname || payload.uniqueId || payload.user, payload.comment, payload.avatar);
+          processIncomingChat(payload.nickname || payload.uniqueId || payload.user, payload.comment, payload.avatar, payload.msgId || "");
         } else if (payload.event === "chat" && payload.data) {
           const d = payload.data;
           const comment = d.comment || d.message || d.text;
           if (comment) {
-            processIncomingChat(d.nickname || d.uniqueId || d.user?.nickname, comment, d.profilePictureUrl || d.user?.profilePictureUrl);
+            processIncomingChat(
+              d.nickname || d.uniqueId || d.user?.nickname,
+              comment,
+              d.profilePictureUrl || d.user?.profilePictureUrl,
+              d.msgId || d.id || ""
+            );
           }
         }
       });
 
       const sioHost = params.get("sio") || "https://tiktok-chat-reader.zerody.one";
       const bridgeUser = (params.get("username") || params.get("user") || DEFAULT_USER).replace(/^@/, "").trim();
-      const bridgeToken = (params.get("token") || DEFAULT_TOKEN).trim();
       const roomIdParam = (params.get("room") || DEFAULT_ROOM_ID).trim();
 
       if (bridgeUser) {
         connectServerWebSocket(bridgeUser, roomIdParam);
+        syncRecentChatFromServer();
         connectSocketIO(sioHost, {
           username: bridgeUser,
-          token: bridgeToken,
           query: {
             username: bridgeUser,
-            roomId: roomIdParam,
-            ...(bridgeToken ? { token: bridgeToken } : {})
+            roomId: roomIdParam
           }
         });
 
@@ -934,8 +1046,9 @@
           if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
             connectServerWebSocket(bridgeUser, roomIdParam);
           }
+          syncRecentChatFromServer();
           fetch("/health", { cache: "no-store" }).catch(() => {});
-        }, 12000);
+        }, 4000);
       }
     });
   </script>
