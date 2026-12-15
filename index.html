@@ -875,15 +875,17 @@
       const bridgeToken = (params.get("token") || DEFAULT_TOKEN).trim();
       const roomIdParam = (params.get("room") || "").trim();
 
-      connectServerWebSocket(bridgeUser, roomIdParam);
-      connectSocketIO(sioHost, {
-        username: bridgeUser,
-        token: bridgeToken,
-        query: {
+      if (bridgeUser) {
+        connectServerWebSocket(bridgeUser, roomIdParam);
+        connectSocketIO(sioHost, {
           username: bridgeUser,
-          ...(bridgeToken ? { token: bridgeToken } : {})
-        }
-      });
+          token: bridgeToken,
+          query: {
+            username: bridgeUser,
+            ...(bridgeToken ? { token: bridgeToken } : {})
+          }
+        });
+      }
     });
   </script>
 </body>
