@@ -41,7 +41,6 @@
       font-family: 'Montserrat', sans-serif;
     }
 
-    /* Вертикальный контейнер 9:16 для OBS / TikTok Live Studio */
     .stream-stage {
       width: 100%;
       max-width: 460px;
@@ -65,7 +64,6 @@
       }
     }
 
-    /* Неоново-розовые плашки как на референсе */
     .pink-pill {
       background: linear-gradient(180deg, #fface7 0%, #ff8ede 100%);
       color: var(--text-dark);
@@ -79,7 +77,6 @@
       backdrop-filter: blur(8px);
     }
 
-    /* Анимация появления флага */
     @keyframes flagPopIn {
       0% { transform: scale(0.82) translateY(8px); opacity: 0; }
       70% { transform: scale(1.03) translateY(0); opacity: 1; }
@@ -90,7 +87,6 @@
       animation: flagPopIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
     }
 
-    /* Плитки букв */
     .letter-tile {
       background: linear-gradient(180deg, #fface7 0%, #f58ad5 100%);
       color: #26051f;
@@ -123,7 +119,6 @@
       100% { transform: rotateX(0deg) scale(1); }
     }
 
-    /* Анимация блока победителя */
     @keyframes winnerSlideUp {
       0% { opacity: 0; transform: translateY(14px) scale(0.96); }
       100% { opacity: 1; transform: translateY(0) scale(1); }
@@ -133,7 +128,6 @@
       animation: winnerSlideUp 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
     }
 
-    /* Пульсация таймера на последних секундах */
     @keyframes urgentPulse {
       0%, 100% { transform: scale(1); color: #ff4d6d; }
       50% { transform: scale(1.12); color: #ffccd5; }
@@ -143,7 +137,6 @@
       animation: urgentPulse 0.6s infinite;
     }
 
-    /* Анимация нового сообщения в чате */
     @keyframes chatMsgIn {
       0% { opacity: 0; transform: translateX(10px); }
       100% { opacity: 1; transform: translateX(0); }
@@ -153,7 +146,6 @@
       animation: chatMsgIn 0.25s ease-out forwards;
     }
 
-    /* Скроллбар скрыт */
     .no-scrollbar::-webkit-scrollbar {
       display: none;
     }
@@ -162,7 +154,6 @@
       scrollbar-width: none;
     }
 
-    /* Canvas для конфетти */
     #confetti-canvas {
       position: absolute;
       inset: 0;
@@ -175,18 +166,15 @@
 </head>
 <body>
 
-  <!-- Главный вертикальный экран игры -->
   <div class="stream-stage" id="stream-stage">
     <canvas id="confetti-canvas"></canvas>
 
-    <!-- 1. ВЕРХНЯЯ ПЛАШКА ЗАГОЛОВКА -->
     <div class="pink-pill rounded-full py-2 px-4 flex items-center justify-center mb-2.5 z-10">
       <div class="text-center font-extrabold text-[13px] sm:text-sm tracking-tight">
         Угадай страну в чат • играют: <span id="players-count">1</span>
       </div>
     </div>
 
-    <!-- 2. ПАНЕЛЬ СТАТИСТИКИ (ВРЕМЯ / ПОПЫТОК / РАУНД) -->
     <div class="game-card py-2.5 px-3 mb-3 grid grid-cols-3 items-center text-center relative z-10">
       <div class="border-r border-[#ff9ce3]/20">
         <div class="text-[10px] font-bold tracking-wider text-white/70 uppercase">ВРЕМЯ</div>
@@ -202,23 +190,19 @@
       </div>
     </div>
 
-    <!-- 3. ЦЕНТРАЛЬНАЯ КАРТОЧКА С ФЛАГОМ -->
     <div class="game-card p-3.5 mb-3 relative flex flex-col items-center justify-center z-10">
-      <!-- Бейдж статуса в левом верхнем углу -->
       <div class="w-full flex items-center justify-start mb-2">
         <span id="status-badge" class="pink-pill text-[11px] font-display font-black uppercase px-3 py-1 rounded-full tracking-wide">
           ИДЁТ РАУНД
         </span>
       </div>
 
-      <!-- Контейнер изображения флага -->
       <div class="relative my-1 flex items-center justify-center w-full h-44 sm:h-48">
         <div id="flag-wrapper" class="relative rounded-2xl overflow-hidden shadow-[0_10px_30px_rgba(0,0,0,0.6)] border-2 border-white/80 bg-[#1a0516] max-w-[260px] w-full aspect-[3/2] flex items-center justify-center">
           <img id="flag-image" src="" alt="Флаг страны" class="w-full h-full object-cover" />
         </div>
       </div>
 
-      <!-- Розовая плашка с названием страны внизу карточки -->
       <div class="mt-2 -mb-1 z-10 max-w-full px-2">
         <div id="country-pill" class="pink-pill px-5 py-1.5 rounded-full font-display font-black text-sm sm:text-base uppercase tracking-wider min-w-[160px] max-w-full truncate text-center">
           ? ? ?
@@ -226,19 +210,13 @@
       </div>
     </div>
 
-    <!-- 4. РЯД ПЛИТОК С БУКВАМИ -->
-    <div id="letters-container" class="w-full flex flex-col items-center justify-center gap-1.5 mb-3 min-h-[46px] px-1 z-10">
-      <!-- Плитки генерируются динамически по словам -->
-    </div>
+    <div id="letters-container" class="w-full flex flex-col items-center justify-center gap-1.5 mb-3 min-h-[46px] px-1 z-10"></div>
 
-    <!-- 5. БЛОК ПОБЕДИТЕЛЯ (ПУСТОЙ ДО ОТГАДКИ) -->
     <div id="winner-slot" class="min-h-[96px] mb-3 flex items-center justify-center z-10">
-      <!-- Когда страну ещё не отгадали — здесь чистое пустое пространство -->
       <div id="winner-empty" class="w-full h-[94px] rounded-[22px] border border-dashed border-[#ff9ce3]/15 flex items-center justify-center">
         <span class="text-xs font-semibold text-[#ff9ce3]/30 tracking-wide">Кто угадает первым? Пиши в чат!</span>
       </div>
 
-      <!-- Карточка победителя (появляется при отгадке или конце времени) -->
       <div id="winner-card" class="hidden game-card w-full p-3 flex items-center gap-3.5 winner-appear border-[#ff9ce3]/60 bg-[#3a0d32]/90">
         <div class="relative shrink-0">
           <img id="winner-avatar" src="" alt="Аватар" class="w-16 h-16 rounded-full object-cover border-2 border-[#ff9ce3] shadow-md bg-[#250820]" />
@@ -263,38 +241,29 @@
       </div>
     </div>
 
-    <!-- 6. НИЖНЯЯ ПАНЕЛЬ: ЛУЧШИЕ ИГРОКИ + ЖИВОЙ ЧАТ -->
     <div class="grid grid-cols-2 gap-2.5 flex-1 min-h-[165px] z-10">
-      <!-- Левая колонка: Лучшие игроки -->
       <div class="game-card p-2.5 flex flex-col overflow-hidden">
         <div class="text-[10px] font-extrabold uppercase tracking-wider text-[#ff9ce3]/80 mb-2 flex items-center justify-between">
           <span>ЛУЧШИЕ ИГРОКИ</span>
           <span>🏆</span>
         </div>
-        <div id="leaderboard-list" class="flex flex-col gap-1.5 overflow-y-auto no-scrollbar flex-1">
-          <!-- Топ игроков -->
-        </div>
+        <div id="leaderboard-list" class="flex flex-col gap-1.5 overflow-y-auto no-scrollbar flex-1"></div>
       </div>
 
-      <!-- Правая колонка: Чат -->
       <div class="game-card p-2.5 flex flex-col overflow-hidden">
         <div class="text-[10px] font-extrabold uppercase tracking-wider text-[#ff9ce3]/80 mb-2 flex items-center justify-between">
           <span>ЧАТ</span>
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
         </div>
-        <div id="chat-list" class="flex flex-col gap-1.5 overflow-y-auto no-scrollbar flex-1 justify-end">
-          <!-- Сообщения чата -->
-        </div>
+        <div id="chat-list" class="flex flex-col gap-1.5 overflow-y-auto no-scrollbar flex-1 justify-end"></div>
       </div>
     </div>
   </div>
 
   <script>
-    /**
-     * =========================================================================
-     * БАЗА СТРАН (НАЗВАНИЕ НА РУССКОМ, КОД ФЛАГА ISO 3166-1-alpha-2, СИНОНИМЫ)
-     * =========================================================================
-     */
+    const DEFAULT_BRIDGE_USER = "fortixzp";
+    const DEFAULT_BRIDGE_TOKEN = "d33a0278fc35b06e8390f12a76f84b41964e722a60573541c13ba95baa45443d";
+
     const COUNTRIES = [
       { code: "ua", name: "УКРАИНА", aliases: ["украина", "украини", "украину", "украйина", "укр", "ukraine"] },
       { code: "ru", name: "РОССИЯ", aliases: ["россия", "росия", "расия", "рф", "russia"] },
@@ -348,11 +317,6 @@
       { code: "sa", name: "САУДОВСКАЯ АРАВИЯ", aliases: ["саудовская аравия", "аравия", "saudi arabia"] }
     ];
 
-    /**
-     * =========================================================================
-     * ЗВУКОВОЙ СИНТЕЗАТОР (WEB AUDIO API)
-     * =========================================================================
-     */
     const sound = {
       ctx: null,
       init() {
@@ -403,18 +367,13 @@
       }
     };
 
-    /**
-     * =========================================================================
-     * СОСТОЯНИЕ ИГРЫ
-     * =========================================================================
-     */
     const state = {
       round: 0,
       roundDuration: 90,
       timeLeft: 90,
       nextRoundCountdown: 10,
       attempts: 0,
-      phase: "PLAYING", // PLAYING | INTERMISSION
+      phase: "PLAYING",
       currentCountry: null,
       usedCodes: new Set(),
       revealedIndices: new Set(),
@@ -422,16 +381,9 @@
       activeUsers: new Set(),
       mainTimer: null,
       intermissionTimer: null,
-      botInterval: null,
-      ws: null,
       socketIo: null
     };
 
-    /**
-     * =========================================================================
-     * НЕЧЁТКОЕ СРАВНЕНИЕ ОТВЕТОВ (ОПЕЧАТКИ И СКЛОНЕНИЯ)
-     * =========================================================================
-     */
     function normalizeText(str) {
       return String(str || "")
         .toLowerCase()
@@ -468,7 +420,6 @@
       for (const target of targets) {
         if (!target) continue;
         if (clean === target) return true;
-        // Допускаем опечатки (например: "Украини" -> "Украина")
         const maxDist = target.length <= 4 ? 0 : target.length <= 7 ? 1 : 2;
         if (maxDist > 0 && Math.abs(clean.length - target.length) <= maxDist) {
           if (levenshtein(clean, target) <= maxDist) return true;
@@ -477,22 +428,12 @@
       return false;
     }
 
-    /**
-     * =========================================================================
-     * ГЕНЕРАЦИЯ АВАТАРА ПО УМОЛЧАНИЮ
-     * =========================================================================
-     */
     function getAvatarUrl(name, providedUrl) {
       if (providedUrl && providedUrl.startsWith("http")) return providedUrl;
       const letter = encodeURIComponent((name || "?").trim().charAt(0).toUpperCase() || "?");
       return `https://placehold.co/100x100/47113d/ff9ce3?text=${letter}`;
     }
 
-    /**
-     * =========================================================================
-     * ИГРОВОЙ ЦИКЛ И УПРАВЛЕНИЕ РАУНДАМИ
-     * =========================================================================
-     */
     function pickNextCountry() {
       if (state.usedCodes.size >= COUNTRIES.length) {
         state.usedCodes.clear();
@@ -514,20 +455,16 @@
       state.currentCountry = pickNextCountry();
       state.revealedIndices.clear();
 
-      // Обновляем верхнюю статистику
       document.getElementById("round-display").textContent = state.round;
       document.getElementById("attempts-display").textContent = "0";
       updateTimerUI();
 
-      // Статус и плашка страны
       const statusBadge = document.getElementById("status-badge");
       statusBadge.textContent = "ИДЁТ РАУНД";
       statusBadge.className = "pink-pill text-[11px] font-display font-black uppercase px-3 py-1 rounded-full tracking-wide";
 
-      const countryPill = document.getElementById("country-pill");
-      countryPill.textContent = "? ? ?";
+      document.getElementById("country-pill").textContent = "? ? ?";
 
-      // Загружаем флаг с резервным источником
       const flagImg = document.getElementById("flag-image");
       const flagWrapper = document.getElementById("flag-wrapper");
       flagWrapper.classList.remove("flag-animate");
@@ -537,7 +474,6 @@
       const codeLower = state.currentCountry.code.toLowerCase();
       const codeUpper = state.currentCountry.code.toUpperCase();
 
-      // 3-уровневая загрузка флага: flagcdn -> flagsapi -> встроенный SVG-флаг
       flagImg.onerror = () => {
         flagImg.onerror = () => {
           flagImg.onerror = null;
@@ -548,7 +484,6 @@
       };
       flagImg.src = `https://flagcdn.com/w320/${codeLower}.png`;
 
-      // Скрываем карточку победителя — оставляем пустое место до отгадки
       document.getElementById("winner-empty").classList.remove("hidden");
       document.getElementById("winner-card").classList.add("hidden");
 
@@ -560,7 +495,6 @@
         state.timeLeft -= 1;
         updateTimerUI();
 
-        // Постепенно открываем подсказки-буквы по ходу раунда
         const elapsed = state.roundDuration - state.timeLeft;
         const lettersOnly = state.currentCountry.name.replace(/\s/g, "");
         if (lettersOnly.length > 3) {
@@ -614,7 +548,6 @@
       const words = fullWord.split(" ");
       const longestWordLen = Math.max(...words.map(w => w.length));
 
-      // Вычисляем реальную доступную ширину контейнера, чтобы буквы 100% не вылезали за экран
       const stageWidth = document.getElementById("stream-stage")?.clientWidth || 360;
       const availableWidth = Math.max(240, (container.clientWidth || (stageWidth - 36)) - 8);
       const gapPx = longestWordLen >= 12 ? 3 : longestWordLen >= 9 ? 4 : 6;
@@ -663,7 +596,6 @@
       const timerEl = document.getElementById("timer-display");
       timerEl.classList.remove("timer-urgent");
 
-      // Раскрываем название страны и все буквы
       document.getElementById("country-pill").textContent = state.currentCountry.name;
       renderLetterTiles(true);
 
@@ -712,7 +644,6 @@
         sound.timeout();
       }
 
-      // Обратный отсчёт 10 секунд до следующего флага
       state.nextRoundCountdown = 10;
       const nextTimerEl = document.getElementById("next-round-timer");
       nextTimerEl.textContent = state.nextRoundCountdown;
@@ -727,11 +658,6 @@
       }, 1000);
     }
 
-    /**
-     * =========================================================================
-     * ОБРАБОТКА ВХОДЯЩИХ СООБЩЕНИЙ ЧАТА
-     * =========================================================================
-     */
     function processIncomingChat(username, text, avatarUrl) {
       const cleanUser = (username || "Зритель").trim();
       const cleanMsg = (text || "").trim();
@@ -839,75 +765,45 @@
       });
     }
 
-    /**
-     * =========================================================================
-     * ПОДКЛЮЧЕНИЕ К WEBSOCKET TIKTOK (TikFinity / TikTok-Live-Connector)
-     * =========================================================================
-     */
-    function connectTikTokWebSocket(url) {
-      if (state.ws) {
-        try { state.ws.close(); } catch (e) {}
-      }
-
-      try {
-        const ws = new WebSocket(url);
-        state.ws = ws;
-
-        ws.onmessage = (event) => {
-          try {
-            const payload = JSON.parse(event.data);
-            // Системное уведомление о статусе подключения к стриму
-            if (payload.event === "system" && payload.message) {
-              appendChatMessage("Система", payload.message, getAvatarUrl("S"), false);
-            }
-            // Поддержка формата TikFinity / tiktok-live-connector
-            else if (payload.event === "chat" && payload.data) {
-              const d = payload.data;
-              processIncomingChat(d.nickname || d.uniqueId, d.comment, d.profilePictureUrl);
-            }
-            // Поддержка прямого формата кастомных мостов
-            else if (payload.comment || payload.message) {
-              processIncomingChat(
-                payload.nickname || payload.uniqueId || payload.user || "Зритель",
-                payload.comment || payload.message,
-                payload.profilePictureUrl || payload.avatar
-              );
-            }
-          } catch (err) {}
-        };
-
-        ws.onclose = () => {
-          setTimeout(() => connectTikTokWebSocket(url), 5000);
-        };
-      } catch (e) {}
-    }
-
-    function connectSocketIO(sioUrl) {
+    function connectSocketIO(sioUrl, options = {}) {
       if (state.socketIo) {
         try { state.socketIo.disconnect(); } catch (e) {}
       }
       if (typeof io === "undefined") return;
 
       try {
-        const socket = io(sioUrl, { transports: ["websocket", "polling"] });
+        const socket = io(sioUrl, {
+          transports: ["websocket", "polling"],
+          query: options.query || undefined
+        });
         state.socketIo = socket;
 
         socket.on("connect", () => {
-          appendChatMessage("Система", "Socket.IO мост подключён", getAvatarUrl("S"), false);
+          appendChatMessage("Система", `Чат @${options.username || DEFAULT_BRIDGE_USER} подключён`, getAvatarUrl("S"), false);
+          socket.emit("setUniqueId", options.username || DEFAULT_BRIDGE_USER, {
+            token: options.token || undefined
+          });
         });
 
         socket.on("chat", (d) => {
           if (!d) return;
-          processIncomingChat(d.nickname || d.uniqueId, d.comment, d.profilePictureUrl);
+          processIncomingChat(
+            d.nickname || d.uniqueId,
+            d.comment,
+            d.profilePictureUrl || d.user?.profilePictureUrl
+          );
+        });
+
+        socket.on("tiktokConnected", () => {
+          appendChatMessage("Система", `Стрим @${options.username || DEFAULT_BRIDGE_USER} в эфире`, getAvatarUrl("S"), false);
+        });
+
+        socket.on("streamEnd", () => {
+          appendChatMessage("Система", "Стрим завершён", getAvatarUrl("S"), false);
         });
       } catch (e) {}
     }
 
-    /**
-     * =========================================================================
-     * КОНФЕТТИ ПРИ ОТГАДКЕ
-     * =========================================================================
-     */
     function launchConfetti() {
       const canvas = document.getElementById("confetti-canvas");
       const stage = document.getElementById("stream-stage");
@@ -954,51 +850,31 @@
       requestAnimationFrame(animate);
     }
 
-    /**
-     * =========================================================================
-     * ИНИЦИАЛИЗАЦИЯ ПРИ ЗАГРУЗКЕ СТРАНИЦЫ
-     * =========================================================================
-     */
     window.addEventListener("load", () => {
       const params = new URLSearchParams(window.location.search);
 
-      // Настройка длительности раунда (?time=60)
       const customTime = parseInt(params.get("time"), 10);
       if (customTime && customTime >= 15 && customTime <= 600) {
         state.roundDuration = customTime;
       }
 
-      // Запуск первого раунда с флагом
       renderLeaderboard();
       startNewRound();
 
-      // Активация аудио при первом взаимодействии
       document.addEventListener("pointerdown", () => sound.init(), { once: true });
 
-      // Демо-режим (?demo=1) или подключение к живому серверу чата
-      if (params.get("demo") === "1") {
-        startDemoBots();
-      } else if (params.get("sio")) {
-        connectSocketIO(params.get("sio"));
-      } else {
-        const wsParam = params.get("ws");
-        const targetUser = params.get("user") || "";
-        const targetRoom = params.get("room") || "";
-        let wsUrl = wsParam;
-        if (!wsUrl) {
-          if (window.location.protocol.startsWith("http")) {
-            const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-            const qs = new URLSearchParams();
-            if (targetUser) qs.set("user", targetUser);
-            if (targetRoom) qs.set("room", targetRoom);
-            const queryStr = qs.toString();
-            wsUrl = `${proto}//${window.location.host}${queryStr ? `?${queryStr}` : ""}`;
-          } else {
-            wsUrl = "ws://localhost:21213";
-          }
+      const sioHost = params.get("sio") || "https://tiktok-chat-reader.zerody.one";
+      const bridgeUser = (params.get("username") || params.get("user") || DEFAULT_BRIDGE_USER).replace(/^@/, "").trim();
+      const bridgeToken = (params.get("token") || DEFAULT_BRIDGE_TOKEN).trim();
+
+      connectSocketIO(sioHost, {
+        username: bridgeUser,
+        token: bridgeToken,
+        query: {
+          username: bridgeUser,
+          ...(bridgeToken ? { token: bridgeToken } : {})
         }
-        connectTikTokWebSocket(wsUrl);
-      }
+      });
     });
   </script>
 </body>
