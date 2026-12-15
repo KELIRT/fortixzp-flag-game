@@ -531,11 +531,19 @@
       void flagWrapper.offsetWidth;
       flagWrapper.classList.add("flag-animate");
 
+      const codeLower = state.currentCountry.code.toLowerCase();
+      const codeUpper = state.currentCountry.code.toUpperCase();
+
+      // 3-уровневая загрузка флага: flagcdn -> flagsapi -> встроенный SVG-флаг
       flagImg.onerror = () => {
-        flagImg.onerror = null;
-        flagImg.src = `https://placehold.co/320x213/270822/ff9ce3?text=${state.currentCountry.code.toUpperCase()}`;
+        flagImg.onerror = () => {
+          flagImg.onerror = null;
+          const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="213" viewBox="0 0 320 213"><rect width="320" height="213" fill="#270822"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#ff9ce3" font-family="sans-serif" font-weight="900" font-size="56">${codeUpper}</text></svg>`;
+          flagImg.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+        };
+        flagImg.src = `https://flagsapi.com/${codeUpper}/flat/64.png`;
       };
-      flagImg.src = `https://flagcdn.com/w320/${state.currentCountry.code}.png`;
+      flagImg.src = `https://flagcdn.com/w320/${codeLower}.png`;
 
       // Скрываем карточку победителя — оставляем пустое место до отгадки
       document.getElementById("winner-empty").classList.remove("hidden");
@@ -847,12 +855,16 @@
         ws.onmessage = (event) => {
           try {
             const payload = JSON.parse(event.data);
-            // Поддержка формата TikFinity (event: 'chat', data: { nickname, comment, profilePictureUrl })
-            if (payload.event === "chat" && payload.data) {
+            // Системное уведомление о статусе подключения к стриму
+            if (payload.event === "system" && payload.message) {
+              appendChatMessage("Система", payload.message, getAvatarUrl("S"), false);
+            }
+            // Поддержка формата TikFinity / tiktok-live-connector
+            else if (payload.event === "chat" && payload.data) {
               const d = payload.data;
               processIncomingChat(d.nickname || d.uniqueId, d.comment, d.profilePictureUrl);
             }
-            // Поддержка прямого формата tiktok-live-connector / кастомных мостов
+            // Поддержка прямого формата кастомных мостов
             else if (payload.comment || payload.message) {
               processIncomingChat(
                 payload.nickname || payload.uniqueId || payload.user || "Зритель",
@@ -864,51 +876,40 @@
         };
 
         ws.onclose = () => {
-          // Автоматическое переподключение каждые 5 секунд при обрыве
           setTimeout(() => connectTikTokWebSocket(url), 5000);
         };
-
-        ws.onerror = () => {};
       } catch (e) {}
     }
 
     /**
      * =========================================================================
-     * ДЕМО-ЧАТ (СИМУЛЯЦИЯ РЕАЛЬНЫХ ЗРИТЕЛЕЙ TIKTOK ПО ПАРАМЕТРУ ?demo=1)
+     * ДЕМО-ЧАТ (ВКЛЮЧАЕТСЯ ТОЛЬКО ПРИ ?demo=1 В АДРЕСНОЙ СТРОКЕ)
      * =========================================================================
      */
-    const BOT_NAMES = [
-      "узбек456", "Дмитрий_77", "CR7_Mika", "Алина_Киев", "Sasha_Pro",
-      "Казахстан_Сила", "Мария🌸", "Артем_VIP", "Никита2008", "Тимур_KZ",
-      "Вика_Минск", "Олег_Стрим", "Даня_Топ", "Максим_UA"
-    ];
-
     function startDemoBots() {
-      if (state.botInterval) return;
+      const bots = [
+        { name: "Дмитрий_", avatar: "" },
+        { name: "узбек456", avatar: "" },
+        { name: "CR7_Mika", avatar: "" },
+        { name: "Марина_К", avatar: "" },
+        { name: "Артур_01", avatar: "" }
+      ];
+      const wrongGuesses = ["Германия", "Франция", "Бразилия", "Канада", "Польша", "Италия", "Япония", "Турция"];
+
       state.botInterval = setInterval(() => {
         if (state.phase !== "PLAYING") return;
-        const botName = BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)];
-
-        // Чем меньше времени осталось, тем выше шанс, что бот угадает правильно
-        const winChance = state.timeLeft < 70 ? 0.28 : 0.12;
-        if (Math.random() < winChance) {
-          let guess = state.currentCountry.name;
-          if (guess === "УКРАИНА" && Math.random() < 0.5) guess = "Украини";
-          else guess = guess[0] + guess.slice(1).toLowerCase();
-          processIncomingChat(botName, guess);
-        } else {
-          const wrongCountry = COUNTRIES[Math.floor(Math.random() * COUNTRIES.length)];
-          if (wrongCountry.code !== state.currentCountry.code) {
-            const text = wrongCountry.name[0] + wrongCountry.name.slice(1).toLowerCase();
-            processIncomingChat(botName, text);
-          }
-        }
-      }, 1600);
+        const bot = bots[Math.floor(Math.random() * bots.length)];
+        const shouldGuessRight = Math.random() < 0.25 && state.timeLeft < state.roundDuration - 6;
+        const msg = shouldGuessRight
+          ? state.currentCountry.name
+          : wrongGuesses[Math.floor(Math.random() * wrongGuesses.length)];
+        processIncomingChat(bot.name, msg, bot.avatar);
+      }, 2800);
     }
 
     /**
      * =========================================================================
-     * КОНФЕТТИ ПРИ ПОБЕДЕ (CANVAS)
+     * КОНФЕТТИ ПРИ ОТГАДКЕ
      * =========================================================================
      */
     function launchConfetti() {
@@ -920,38 +921,35 @@
       canvas.height = stage.clientHeight;
       const ctx = canvas.getContext("2d");
 
-      const colors = ["#ff9ce3", "#ffd166", "#06d6a0", "#ffffff", "#ff4d6d"];
+      const colors = ["#ff9ce3", "#fface7", "#ffffff", "#ffd166", "#06d6a0"];
       const particles = Array.from({ length: 65 }, () => ({
-        x: canvas.width * (0.2 + Math.random() * 0.6),
-        y: canvas.height * 0.35,
-        vx: (Math.random() - 0.5) * 9,
-        vy: -Math.random() * 8 - 2,
+        x: canvas.width / 2 + (Math.random() - 0.5) * 140,
+        y: canvas.height * 0.38,
+        vx: (Math.random() - 0.5) * 10,
+        vy: -Math.random() * 9 - 3,
         size: Math.random() * 6 + 4,
         color: colors[Math.floor(Math.random() * colors.length)],
         rot: Math.random() * Math.PI * 2,
         vRot: (Math.random() - 0.5) * 0.25
       }));
 
-      let frame = 0;
+      let frames = 0;
       function animate() {
-        frame += 1;
+        frames += 1;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-        particles.forEach(p => {
+        particles.forEach((p) => {
           p.x += p.vx;
           p.y += p.vy;
           p.vy += 0.28;
           p.rot += p.vRot;
-
           ctx.save();
           ctx.translate(p.x, p.y);
           ctx.rotate(p.rot);
           ctx.fillStyle = p.color;
-          ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.6);
+          ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.65);
           ctx.restore();
         });
-
-        if (frame < 75) {
+        if (frames < 95) {
           requestAnimationFrame(animate);
         } else {
           ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -962,32 +960,40 @@
 
     /**
      * =========================================================================
-     * ИНИЦИАЛИЗАЦИЯ ОВЕРЛЕЯ И URL-ПАРАМЕТРОВ
+     * ИНИЦИАЛИЗАЦИЯ ПРИ ЗАГРУЗКЕ СТРАНИЦЫ
      * =========================================================================
      */
     window.addEventListener("load", () => {
       const params = new URLSearchParams(window.location.search);
-      const tiktokUser = (params.get("user") || "fortixzp").replace(/^@/, "").trim();
-      const baseWs =
-        window.location.protocol.startsWith("http") && window.location.host
-          ? `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}`
-          : "ws://localhost:3000";
-      const wsUrl = params.get("ws") || `${baseWs}?user=${encodeURIComponent(tiktokUser)}`;
-      const demoMode = params.get("demo") === "1";
-      const customTime = parseInt(params.get("time"), 10);
 
+      // Настройка длительности раунда (?time=60)
+      const customTime = parseInt(params.get("time"), 10);
       if (customTime && customTime >= 15 && customTime <= 600) {
         state.roundDuration = customTime;
       }
 
-      document.body.addEventListener("pointerdown", () => sound.init(), { once: true });
-
+      // Запуск первого раунда с флагом
       renderLeaderboard();
       startNewRound();
 
-      if (demoMode) {
+      // Активация аудио при первом взаимодействии
+      document.addEventListener("pointerdown", () => sound.init(), { once: true });
+
+      // Демо-режим (?demo=1) или подключение к живому серверу чата
+      if (params.get("demo") === "1") {
         startDemoBots();
       } else {
+        const wsParam = params.get("ws");
+        const targetUser = params.get("user") || "";
+        let wsUrl = wsParam;
+        if (!wsUrl) {
+          if (window.location.protocol.startsWith("http")) {
+            const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+            wsUrl = `${proto}//${window.location.host}${targetUser ? `?user=${encodeURIComponent(targetUser)}` : ""}`;
+          } else {
+            wsUrl = "ws://localhost:21213";
+          }
+        }
         connectTikTokWebSocket(wsUrl);
       }
     });
