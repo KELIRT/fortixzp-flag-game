@@ -115,8 +115,8 @@ function ensureTikTokListener(username, explicitRoomId = "") {
         const options = {
           processInitialData: false,
           enableExtendedGiftInfo: false,
-          // Если передан прямой roomId, отключаем fetchRoomInfoOnConnect, чтобы обойти блокировку IP
-          fetchRoomInfoOnConnect: !cleanRoomId,
+          // Отключаем fetchRoomInfoOnConnect, чтобы облачный IP Render не получал ошибку 400
+          fetchRoomInfoOnConnect: false,
           webConfigOverrides: {
             DEFAULT_HTTP_CLIENT_PARAMS: {
               app_language: "ru-RU",
