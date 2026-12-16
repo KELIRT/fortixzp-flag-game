@@ -60,16 +60,11 @@
       justify-content: center;
     }
 
-    .flag-frame img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      display: block;
-    }
-
+    .flag-frame img,
     .flag-frame svg {
       width: 100%;
       height: 100%;
+      object-fit: cover;
       display: block;
     }
 
@@ -115,12 +110,10 @@
 </head>
 <body>
   <main class="overlay-shell flex flex-col gap-3.5">
-    <!-- Шапка игры -->
     <div class="w-full py-2.5 px-4 rounded-2xl bg-gradient-to-r from-pink-400 to-pink-300 text-pink-950 font-extrabold text-sm sm:text-base text-center shadow-md">
       Угадай страну в чат • играют: <span id="players-count">0</span>
     </div>
 
-    <!-- Статистика раунда -->
     <div class="grid grid-cols-3 gap-2.5 text-center">
       <div class="panel-box py-2.5 px-2">
         <div class="text-[10px] font-bold tracking-wider uppercase text-pink-200/70">Время</div>
@@ -136,18 +129,13 @@
       </div>
     </div>
 
-    <!-- Карточка флага и подсказок -->
     <section class="panel-box p-4 flex flex-col items-center gap-3">
       <div id="phase-badge" class="px-3.5 py-1 rounded-full bg-pink-300 text-pink-950 text-xs font-extrabold uppercase tracking-wider">
         Идёт раунд
       </div>
 
       <div class="flag-frame">
-        <img
-          id="flag-image"
-          src="https://flagcdn.com/w320/pl.png"
-          alt="Флаг страны"
-        />
+        <img id="flag-image" src="https://flagcdn.com/w320/pl.png" alt="Флаг страны" />
       </div>
 
       <div id="country-answer-pill" class="px-5 py-1.5 rounded-full bg-pink-300 text-pink-950 font-black text-sm tracking-widest">
@@ -161,7 +149,6 @@
       </div>
     </section>
 
-    <!-- Лидерборд и чат -->
     <div class="grid grid-cols-2 gap-2.5">
       <section class="panel-box p-3 flex flex-col h-44">
         <div class="flex items-center justify-between mb-2">
@@ -226,18 +213,16 @@
       revealedIndices: new Set(),
       players: new Map(),
       activeUsers: new Set(),
-      seenChatIds: new Set(),
-      chatMessagesCount: 0,
+      seenKeys: new Set(),
+      chatCount: 0,
       lastMessageId: 0,
-      activeUsername: DEFAULT_USER,
-      activeRoomId: "",
+      username: DEFAULT_USER,
       mainTimer: null,
       intermissionTimer: null,
-      socket: null,
-      statusPollTimer: null
+      socket: null
     };
 
-    function resolveServerBase() {
+    function serverBase() {
       const origin = window.location.origin;
       if (!origin || origin === "null" || window.location.protocol === "blob:" || window.location.protocol === "file:") {
         return FALLBACK_SERVER;
@@ -245,13 +230,12 @@
       return origin;
     }
 
-    function resolveApiUrl(path) {
-      const cleanPath = path.startsWith("/") ? path : `/${path}`;
-      return `${resolveServerBase()}${cleanPath}`;
+    function apiUrl(p) {
+      return `${serverBase()}${p.startsWith("/") ? p : `/${p}`}`;
     }
 
-    function normalizeText(str) {
-      return String(str || "")
+    function normalizeGuess(text) {
+      return String(text || "")
         .toLowerCase()
         .replace(/ё/g, "е")
         .replace(/[^a-zа-яіїєґ0-9\s]/gi, " ")
@@ -259,318 +243,205 @@
         .trim();
     }
 
-    function isCountryGuess(comment, country) {
+    function isMatch(comment, country) {
       if (!country) return false;
-      const guess = normalizeText(comment);
-      if (!guess) return false;
-      const candidates = [country.name, ...(country.aliases || [])].map(normalizeText);
-      return candidates.some((target) => target && (guess === target || guess.split(" ").includes(target)));
+      const g = normalizeGuess(comment);
+      if (!g) return false;
+      const words = [country.name, ...(country.aliases || [])].map(normalizeGuess);
+      return words.some((w) => w && (g === w || g.split(" ").includes(w)));
     }
 
-    function pickNextCountry() {
+    function nextCountry() {
       const pool = COUNTRIES.filter((c) => !state.currentCountry || c.code !== state.currentCountry.code);
       return pool[Math.floor(Math.random() * pool.length)] || COUNTRIES[0];
     }
 
-    // Встроенный генератор векторных SVG-флагов, чтобы флаги всегда отображались даже без доступа к внешнему CDN
-    function renderFallbackSvgFlag(code, countryName) {
+    function svgFlag(code, name) {
       const c = String(code || "").toLowerCase();
-      const palettes = {
-        pl: { type: "h2", top: "#ffffff", bottom: "#dc143c" },
-        ua: { type: "h2", top: "#0057b7", bottom: "#ffd700" },
-        de: { type: "h3", stripes: ["#111111", "#dd0000", "#ffce00"] },
-        fr: { type: "v3", stripes: ["#0055a4", "#ffffff", "#ef4135"] },
-        it: { type: "v3", stripes: ["#009246", "#ffffff", "#ce2b37"] },
-        es: { type: "h3", stripes: ["#aa151b", "#f1bf00", "#aa151b"] },
-        gb: { type: "gb" },
-        jp: { type: "jp" },
-        br: { type: "br" },
-        ca: { type: "v3", stripes: ["#d80621", "#ffffff", "#d80621"] },
-        kr: { type: "kr" },
-        tr: { type: "tr" },
-        se: { type: "nordic", bg: "#006aa7", cross: "#fecc00" },
-        no: { type: "nordic", bg: "#ba0c2f", cross: "#00205b" },
-        fi: { type: "nordic", bg: "#ffffff", cross: "#003580" },
-        mx: { type: "v3", stripes: ["#006847", "#ffffff", "#ce1126"] },
-        ar: { type: "h3", stripes: ["#74acdf", "#ffffff", "#74acdf"] },
-        eg: { type: "h3", stripes: ["#ce1126", "#ffffff", "#000000"] }
+      const map = {
+        pl: `<rect width="320" height="100" y="0" fill="#ffffff"/><rect width="320" height="100" y="100" fill="#dc143c"/>`,
+        ua: `<rect width="320" height="100" y="0" fill="#0057b7"/><rect width="320" height="100" y="100" fill="#ffd700"/>`,
+        de: `<rect width="320" height="67" y="0" fill="#111111"/><rect width="320" height="67" y="67" fill="#dd0000"/><rect width="320" height="66" y="134" fill="#ffce00"/>`,
+        fr: `<rect width="107" height="200" x="0" fill="#0055a4"/><rect width="107" height="200" x="107" fill="#ffffff"/><rect width="106" height="200" x="214" fill="#ef4135"/>`,
+        it: `<rect width="107" height="200" x="0" fill="#009246"/><rect width="107" height="200" x="107" fill="#ffffff"/><rect width="106" height="200" x="214" fill="#ce2b37"/>`,
+        es: `<rect width="320" height="67" y="0" fill="#aa151b"/><rect width="320" height="67" y="67" fill="#f1bf00"/><rect width="320" height="66" y="134" fill="#aa151b"/>`,
+        jp: `<rect width="320" height="200" fill="#ffffff"/><circle cx="160" cy="100" r="52" fill="#bc002d"/>`,
+        br: `<rect width="320" height="200" fill="#009b3a"/><polygon points="160,22 292,100 160,178 28,100" fill="#ffdf00"/><circle cx="160" cy="100" r="42" fill="#002776"/>`,
+        ca: `<rect width="107" height="200" x="0" fill="#d80621"/><rect width="107" height="200" x="107" fill="#ffffff"/><rect width="106" height="200" x="214" fill="#d80621"/>`,
+        tr: `<rect width="320" height="200" fill="#e30a17"/><circle cx="132" cy="100" r="44" fill="#ffffff"/><circle cx="145" cy="100" r="35" fill="#e30a17"/>`,
+        se: `<rect width="320" height="200" fill="#006aa7"/><rect width="36" height="200" x="92" y="0" fill="#fecc00"/><rect width="320" height="36" x="0" y="82" fill="#fecc00"/>`,
+        no: `<rect width="320" height="200" fill="#ba0c2f"/><rect width="36" height="200" x="92" y="0" fill="#00205b"/><rect width="320" height="36" x="0" y="82" fill="#00205b"/>`,
+        fi: `<rect width="320" height="200" fill="#ffffff"/><rect width="36" height="200" x="92" y="0" fill="#003580"/><rect width="320" height="36" x="0" y="82" fill="#003580"/>`,
+        mx: `<rect width="107" height="200" x="0" fill="#006847"/><rect width="107" height="200" x="107" fill="#ffffff"/><rect width="106" height="200" x="214" fill="#ce1126"/>`,
+        ar: `<rect width="320" height="67" y="0" fill="#74acdf"/><rect width="320" height="67" y="67" fill="#ffffff"/><rect width="320" height="66" y="134" fill="#74acdf"/>`,
+        eg: `<rect width="320" height="67" y="0" fill="#ce1126"/><rect width="320" height="67" y="67" fill="#ffffff"/><rect width="320" height="66" y="134" fill="#000000"/>`,
+        kr: `<rect width="320" height="200" fill="#ffffff"/><circle cx="160" cy="100" r="44" fill="#cd2e3a"/>`,
+        gb: `<rect width="320" height="200" fill="#012169"/><rect x="132" y="0" width="56" height="200" fill="#ffffff"/><rect x="0" y="72" width="320" height="56" fill="#ffffff"/><rect x="142" y="0" width="36" height="200" fill="#c8102e"/><rect x="0" y="82" width="320" height="36" fill="#c8102e"/>`
       };
-
-      const spec = palettes[c] || { type: "h2", top: "#f472b6", bottom: "#831843" };
-      let bodySvg = "";
-
-      if (spec.type === "h2") {
-        bodySvg = `<rect width="320" height="100" y="0" fill="${spec.top}"/><rect width="320" height="100" y="100" fill="${spec.bottom}"/>`;
-      } else if (spec.type === "h3") {
-        bodySvg =
-          `<rect width="320" height="67" y="0" fill="${spec.stripes[0]}"/>` +
-          `<rect width="320" height="67" y="67" fill="${spec.stripes[1]}"/>` +
-          `<rect width="320" height="66" y="134" fill="${spec.stripes[2]}"/>`;
-      } else if (spec.type === "v3") {
-        bodySvg =
-          `<rect width="107" height="200" x="0" fill="${spec.stripes[0]}"/>` +
-          `<rect width="107" height="200" x="107" fill="${spec.stripes[1]}"/>` +
-          `<rect width="106" height="200" x="214" fill="${spec.stripes[2]}"/>`;
-      } else if (spec.type === "nordic") {
-        bodySvg =
-          `<rect width="320" height="200" fill="${spec.bg}"/>` +
-          `<rect width="36" height="200" x="92" y="0" fill="${spec.cross}"/>` +
-          `<rect width="320" height="36" x="0" y="82" fill="${spec.cross}"/>`;
-      } else if (spec.type === "jp") {
-        bodySvg = `<rect width="320" height="200" fill="#ffffff"/><circle cx="160" cy="100" r="52" fill="#bc002d"/>`;
-      } else if (spec.type === "br") {
-        bodySvg =
-          `<rect width="320" height="200" fill="#009b3a"/>` +
-          `<polygon points="160,22 292,100 160,178 28,100" fill="#ffdf00"/>` +
-          `<circle cx="160" cy="100" r="42" fill="#002776"/>`;
-      } else if (spec.type === "tr") {
-        bodySvg =
-          `<rect width="320" height="200" fill="#e30a17"/>` +
-          `<circle cx="132" cy="100" r="44" fill="#ffffff"/>` +
-          `<circle cx="145" cy="100" r="35" fill="#e30a17"/>` +
-          `<polygon points="188,100 172,105 177,89 177,111 172,95" fill="#ffffff"/>`;
-      } else if (spec.type === "kr") {
-        bodySvg =
-          `<rect width="320" height="200" fill="#ffffff"/>` +
-          `<circle cx="160" cy="100" r="44" fill="#cd2e3a"/>` +
-          `<path d="M116,100 A22,22 0 0,0 160,100 A22,22 0 0,1 204,100 A44,44 0 0,1 116,100 Z" fill="#0047a0"/>`;
-      } else if (spec.type === "gb") {
-        bodySvg =
-          `<rect width="320" height="200" fill="#012169"/>` +
-          `<line x1="0" y1="0" x2="320" y2="200" stroke="#ffffff" stroke-width="34"/>` +
-          `<line x1="320" y1="0" x2="0" y2="200" stroke="#ffffff" stroke-width="34"/>` +
-          `<line x1="0" y1="0" x2="320" y2="200" stroke="#c8102e" stroke-width="18"/>` +
-          `<line x1="320" y1="0" x2="0" y2="200" stroke="#c8102e" stroke-width="18"/>` +
-          `<rect x="132" y="0" width="56" height="200" fill="#ffffff"/>` +
-          `<rect x="0" y="72" width="320" height="56" fill="#ffffff"/>` +
-          `<rect x="142" y="0" width="36" height="200" fill="#c8102e"/>` +
-          `<rect x="0" y="82" width="320" height="36" fill="#c8102e"/>`;
-      }
-
-      return `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${countryName || c}">${bodySvg}</svg>`;
+      const inner = map[c] || `<rect width="320" height="200" fill="#831843"/>`;
+      return `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" aria-label="${name || c}">${inner}</svg>`;
     }
 
-    function applyFlagToFrame(country) {
+    function applyFlag(country) {
       const frame = document.querySelector(".flag-frame");
       if (!frame || !country) return;
       const code = String(country.code || "").toLowerCase();
-      const label = country.name || code.toUpperCase();
-
-      // Сразу ставим надёжный SVG-флаг, а затем поверх пробуем подгрузить HQ PNG с flagcdn.com
-      frame.innerHTML = `<div id="svg-flag-layer" class="w-full h-full">${renderFallbackSvgFlag(code, label)}</div><img id="flag-image" alt="Флаг ${label}" class="hidden w-full h-full object-cover" />`;
+      frame.innerHTML = `<div id="svg-flag" class="w-full h-full">${svgFlag(code, country.name)}</div><img id="flag-image" alt="${country.name}" class="hidden w-full h-full object-cover" />`;
       const img = document.getElementById("flag-image");
-      const svgLayer = document.getElementById("svg-flag-layer");
-
+      const svgEl = document.getElementById("svg-flag");
       if (img) {
         img.onload = () => {
           img.classList.remove("hidden");
-          if (svgLayer) svgLayer.classList.add("hidden");
+          if (svgEl) svgEl.classList.add("hidden");
         };
         img.onerror = () => {
           img.classList.add("hidden");
-          if (svgLayer) svgLayer.classList.remove("hidden");
+          if (svgEl) svgEl.classList.remove("hidden");
         };
         img.src = `https://flagcdn.com/w320/${code}.png`;
       }
     }
 
-    function formatTime(sec) {
-      const safe = Math.max(0, Math.floor(sec));
-      const m = Math.floor(safe / 60);
-      const s = safe % 60;
-      return `${m}:${String(s).padStart(2, "0")}`;
+    function formatClock(sec) {
+      const n = Math.max(0, Math.floor(sec));
+      return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
     }
 
-    function renderLetterTiles() {
-      const container = document.getElementById("letters-container");
-      if (!container || !state.currentCountry) return;
+    function renderLetters() {
+      const wrap = document.getElementById("letters-container");
+      if (!wrap || !state.currentCountry) return;
 
       const word = state.currentCountry.name;
-      const elapsedSec = Math.max(0, state.roundDuration - state.timeLeft);
-      const elapsedRatio = elapsedSec / Math.max(1, state.roundDuration);
-
-      const letterIndexes = [];
+      const elapsedRatio = Math.max(0, state.roundDuration - state.timeLeft) / Math.max(1, state.roundDuration);
+      const idxs = [];
       for (let i = 0; i < word.length; i += 1) {
-        if (word[i] !== " ") letterIndexes.push(i);
+        if (word[i] !== " ") idxs.push(i);
       }
 
-      // Плавное открытие букв: первая буква сразу, затем бонусы за время и за каждые 2 попытки зрителей
-      const attemptBonus = Math.floor(state.attempts / 2);
-      const timeBonus = Math.floor(elapsedRatio * (letterIndexes.length - 1));
-      const targetRevealCount =
+      const bonus = Math.floor(elapsedRatio * Math.max(1, idxs.length - 1)) + Math.floor(state.attempts / 2);
+      const targetCount =
         state.phase === "REVEAL"
-          ? letterIndexes.length
-          : Math.max(1, Math.min(Math.max(1, letterIndexes.length - 1), 1 + timeBonus + attemptBonus));
+          ? idxs.length
+          : Math.max(1, Math.min(Math.max(1, idxs.length - 1), 1 + bonus));
 
-      if (letterIndexes.length > 0 && !state.revealedIndices.has(letterIndexes[0])) {
-        state.revealedIndices.add(letterIndexes[0]);
-      }
-
-      for (const idx of letterIndexes) {
-        if (state.revealedIndices.size >= targetRevealCount) break;
+      if (idxs.length > 0) state.revealedIndices.add(idxs[0]);
+      for (const idx of idxs) {
+        if (state.revealedIndices.size >= targetCount) break;
         state.revealedIndices.add(idx);
       }
 
-      container.innerHTML = "";
+      wrap.innerHTML = "";
       for (let i = 0; i < word.length; i += 1) {
-        const ch = word[i];
-        if (ch === " ") {
+        if (word[i] === " ") {
           const sp = document.createElement("span");
           sp.className = "letter-space";
-          container.appendChild(sp);
+          wrap.appendChild(sp);
           continue;
         }
+        const open = state.phase === "REVEAL" || state.revealedIndices.has(i);
         const tile = document.createElement("span");
-        const isShown = state.phase === "REVEAL" || state.revealedIndices.has(i);
-        tile.className = `letter-tile${isShown ? " revealed" : ""}`;
-        tile.textContent = isShown ? ch.toUpperCase() : "?";
-        container.appendChild(tile);
+        tile.className = `letter-tile${open ? " revealed" : ""}`;
+        tile.textContent = open ? word[i].toUpperCase() : "?";
+        wrap.appendChild(tile);
       }
     }
 
-    function syncGameStateToServer() {
-      if (window.location.protocol === "blob:") return;
-      const leaderboard = Array.from(state.players.values())
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 10)
-        .map((p) => ({ name: p.name, score: p.score }));
-
-      fetch(resolveApiUrl("/api/game"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: state.activeUsername || DEFAULT_USER,
-          roomId: state.activeRoomId || "",
-          round: state.round,
-          phase: state.phase,
-          timeLeft: state.timeLeft,
-          attempts: state.attempts,
-          countryCode: state.currentCountry?.code || null,
-          countryName: state.currentCountry?.name || null,
-          leaderboard
-        })
-      }).catch(() => {});
-    }
-
-    function startRound(roundNumber = 1) {
+    function startRound(num = 1) {
       clearInterval(state.mainTimer);
       clearTimeout(state.intermissionTimer);
 
-      state.round = roundNumber;
+      state.round = num;
       state.phase = "PLAYING";
       state.timeLeft = state.roundDuration;
       state.attempts = 0;
       state.roundWon = false;
-      state.currentCountry = pickNextCountry();
+      state.currentCountry = nextCountry();
       state.revealedIndices = new Set();
-
       state.players.forEach((p) => {
-        p.wonThisRound = false;
+        p.won = false;
       });
 
-      const roundEl = document.getElementById("round-display");
-      const attemptsEl = document.getElementById("attempts-display");
-      const timerEl = document.getElementById("timer-display");
-      const phaseEl = document.getElementById("phase-badge");
-      const pillEl = document.getElementById("country-answer-pill");
-      const bannerEl = document.getElementById("winner-banner");
+      document.getElementById("round-display").textContent = String(state.round);
+      document.getElementById("attempts-display").textContent = "0";
+      document.getElementById("timer-display").textContent = formatClock(state.timeLeft);
+      document.getElementById("phase-badge").textContent = "Идёт раунд";
+      document.getElementById("country-answer-pill").textContent = "? ? ?";
+      document.getElementById("winner-banner").textContent = "Кто угадает первым? Пиши в чат!";
 
-      if (roundEl) roundEl.textContent = String(state.round);
-      if (attemptsEl) attemptsEl.textContent = "0";
-      if (timerEl) timerEl.textContent = formatTime(state.timeLeft);
-      if (phaseEl) phaseEl.textContent = "Идёт раунд";
-      if (pillEl) pillEl.textContent = "? ? ?";
-      if (bannerEl) {
-        bannerEl.textContent = "Кто угадает первым? Пиши в чат!";
-      }
-      if (state.currentCountry) {
-        applyFlagToFrame(state.currentCountry);
-      }
-
-      renderLetterTiles();
-      syncGameStateToServer();
+      applyFlag(state.currentCountry);
+      renderLetters();
 
       state.mainTimer = setInterval(() => {
         if (state.phase !== "PLAYING") return;
         state.timeLeft -= 1;
-        if (timerEl) timerEl.textContent = formatTime(Math.max(0, state.timeLeft));
-        renderLetterTiles();
-
+        document.getElementById("timer-display").textContent = formatClock(state.timeLeft);
+        renderLetters();
         if (state.timeLeft <= 0) {
-          startIntermission(null);
+          finishRound(null);
         }
       }, 1000);
     }
 
-    function startIntermission(winner) {
+    function finishRound(winner) {
       clearInterval(state.mainTimer);
       clearTimeout(state.intermissionTimer);
 
       state.phase = "REVEAL";
-      const phaseEl = document.getElementById("phase-badge");
-      const pillEl = document.getElementById("country-answer-pill");
-      const bannerEl = document.getElementById("winner-banner");
+      document.getElementById("phase-badge").textContent = winner ? "Страна угадана!" : "Время вышло";
+      document.getElementById("country-answer-pill").textContent = state.currentCountry?.name.toUpperCase() || "ГОТОВО";
+      document.getElementById("winner-banner").textContent = winner
+        ? `Победил ${winner.name} (+${winner.points} очков)! Следующий раунд...`
+        : `Это была ${state.currentCountry?.name || "страна"}. Следующий раунд...`;
 
-      if (phaseEl) phaseEl.textContent = winner ? "Страна угадана!" : "Время вышло";
-      if (pillEl && state.currentCountry) pillEl.textContent = state.currentCountry.name.toUpperCase();
-      if (bannerEl) {
-        bannerEl.textContent = winner
-          ? `Победил ${winner.name} (+${winner.points} очков)! Следующий раунд...`
-          : `Это была ${state.currentCountry?.name || "страна"}. Следующий раунд...`;
-      }
-
-      renderLetterTiles();
-      syncGameStateToServer();
-
+      renderLetters();
       state.intermissionTimer = setTimeout(() => {
         startRound(state.round + 1);
       }, 4500);
     }
 
-    function renderLeaderboard() {
+    function renderScores() {
       const list = document.getElementById("leaderboard-list");
-      const countEl = document.getElementById("players-count");
-      const totalPlayers = Math.max(state.activeUsers.size, state.players.size);
-      if (countEl) countEl.textContent = String(totalPlayers);
+      const playersEl = document.getElementById("players-count");
+      if (playersEl) playersEl.textContent = String(Math.max(state.activeUsers.size, state.players.size));
       if (!list) return;
 
-      const sorted = Array.from(state.players.values())
+      const top = Array.from(state.players.values())
         .filter((p) => p.score > 0)
         .sort((a, b) => b.score - a.score)
         .slice(0, 8);
 
-      if (sorted.length === 0) {
+      if (top.length === 0) {
         list.innerHTML = `<div class="h-full flex items-center justify-center text-pink-200/45 text-center">Пока нет очков</div>`;
         return;
       }
 
-      list.innerHTML = sorted
+      list.innerHTML = top
         .map(
-          (p, idx) => `
+          (p, i) => `
           <div class="flex items-center justify-between gap-2 px-2 py-1 rounded-xl bg-white/[0.04]">
-            <span class="truncate font-semibold text-pink-100">${idx + 1}. ${p.name}</span>
+            <span class="truncate font-semibold text-pink-100">${i + 1}. ${p.name}</span>
             <span class="font-extrabold text-pink-300 shrink-0">${p.score}</span>
           </div>`
         )
         .join("");
     }
 
-    function appendChatMessage(user, comment, avatar, isWinner = false) {
+    function addChatRow(user, comment, avatar, won) {
       const list = document.getElementById("chat-list");
       const countEl = document.getElementById("chat-count");
-      state.chatMessagesCount += 1;
-      if (countEl) countEl.textContent = String(state.chatMessagesCount);
+      state.chatCount += 1;
+      if (countEl) countEl.textContent = String(state.chatCount);
       if (!list) return;
 
       const row = document.createElement("div");
-      row.className = isWinner
+      row.className = won
         ? "px-2 py-1.5 rounded-xl bg-pink-500/25 border border-pink-300/50 text-white"
         : "px-2 py-1 rounded-xl bg-white/[0.03] text-pink-100";
 
-      const safeAvatar = avatar || `https://placehold.co/24x24/3b0d37/fbcfe8?text=${encodeURIComponent(user.slice(0, 1).toUpperCase())}`;
+      const fallbackAvatar = `https://placehold.co/24x24/3b0d37/fbcfe8?text=${encodeURIComponent(user.slice(0, 1).toUpperCase())}`;
       row.innerHTML = `
         <div class="flex items-start gap-1.5">
-          <img src="${safeAvatar}" alt="" class="w-4 h-4 rounded-full object-cover shrink-0 mt-0.5" onerror="this.style.display='none'" />
+          <img src="${avatar || fallbackAvatar}" alt="" class="w-4 h-4 rounded-full object-cover shrink-0 mt-0.5" onerror="this.style.display='none'" />
           <div class="min-w-0 leading-snug break-words">
             <span class="font-bold text-pink-300">${user}:</span>
             <span>${comment}</span>
@@ -583,205 +454,121 @@
       list.scrollTop = list.scrollHeight;
     }
 
-    function processIncomingChat(user, comment, avatar, msgId = "") {
-      const cleanComment = String(comment || "").trim();
-      if (!cleanComment) return;
+    function handleMessage(user, comment, avatar = "", msgId = "") {
+      const text = String(comment || "").trim();
+      if (!text) return;
 
-      const playerName = String(user || "Зритель").trim() || "Зритель";
-      const playerKey = playerName.toLowerCase();
-      const dedupKey = msgId ? `id:${msgId}` : `${playerKey}:${cleanComment.toLowerCase()}:${Math.floor(Date.now() / 1200)}`;
-      if (state.seenChatIds.has(dedupKey)) return;
-      state.seenChatIds.add(dedupKey);
-      if (state.seenChatIds.size > 1500) {
-        const first = state.seenChatIds.values().next().value;
-        state.seenChatIds.delete(first);
-      }
+      const name = String(user || "Зритель").trim() || "Зритель";
+      const key = name.toLowerCase();
+      const dedup = msgId ? `m:${msgId}` : `${key}:${text.toLowerCase()}:${Math.floor(Date.now() / 1200)}`;
+      if (state.seenKeys.has(dedup)) return;
+      state.seenKeys.add(dedup);
 
-      const liveDot = document.getElementById("live-dot");
-      const socketBadge = document.getElementById("socket-badge");
-      if (liveDot) {
-        liveDot.className = "w-2 h-2 rounded-full bg-emerald-400 inline-block";
-      }
-      if (socketBadge) {
-        socketBadge.textContent = "LIVE";
-        socketBadge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300";
-      }
-
-      state.activeUsers.add(playerKey);
-      let wonThisMsg = false;
+      state.activeUsers.add(key);
+      let won = false;
 
       if (state.phase === "PLAYING" && !state.roundWon) {
         state.attempts += 1;
-        const attemptsEl = document.getElementById("attempts-display");
-        if (attemptsEl) attemptsEl.textContent = String(state.attempts);
+        document.getElementById("attempts-display").textContent = String(state.attempts);
 
-        const existing = state.players.get(playerKey) || {
-          name: playerName,
-          score: 0,
-          avatar: avatar || "",
-          wonThisRound: false
-        };
-
-        if (!existing.wonThisRound && isCountryGuess(cleanComment, state.currentCountry)) {
+        const player = state.players.get(key) || { name, score: 0, won: false };
+        if (!player.won && isMatch(text, state.currentCountry)) {
           state.roundWon = true;
-          wonThisMsg = true;
-          existing.wonThisRound = true;
-          const speedBonus = Math.max(25, Math.round((state.timeLeft / state.roundDuration) * 100));
-          existing.score += speedBonus;
-          state.players.set(playerKey, existing);
-          renderLeaderboard();
-          startIntermission({ name: playerName, points: speedBonus });
+          won = true;
+          player.won = true;
+          const pts = Math.max(25, Math.round((state.timeLeft / state.roundDuration) * 100));
+          player.score += pts;
+          state.players.set(key, player);
+          renderScores();
+          finishRound({ name, points: pts });
         } else {
-          state.players.set(playerKey, existing);
-          // Обновляем плитки букв при каждой попытке игрока, чтобы подсказка реагировала на активность в чате
-          renderLetterTiles();
+          state.players.set(key, player);
+          renderLetters();
         }
       }
 
-      appendChatMessage(playerName, cleanComment, avatar, wonThisMsg);
-      renderLeaderboard();
+      addChatRow(name, text, avatar, won);
+      renderScores();
     }
 
-    async function updateChat(username, roomId = "") {
+    async function syncHistory() {
       if (window.location.protocol === "blob:") return;
-      const query = new URLSearchParams({
+      const q = new URLSearchParams({
         after: String(state.lastMessageId),
-        user: username || state.activeUsername || DEFAULT_USER
+        user: state.username
       });
-      if (roomId || state.activeRoomId) {
-        query.set("room", roomId || state.activeRoomId);
-      }
-
-      const res = await fetch(resolveApiUrl(`/api/chat/history?${query.toString()}`), {
-        cache: "no-store"
-      });
+      const res = await fetch(apiUrl(`/api/chat/history?${q.toString()}`), { cache: "no-store" });
       if (!res.ok) return;
-      const contentType = res.headers.get("content-type") || "";
-      if (!contentType.includes("application/json")) return;
       const data = await res.json();
-      const list = Array.isArray(data.messages) ? data.messages : [];
-
-      for (const msg of list) {
-        const msgId = Number(msg.id) || 0;
-        if (msgId > 0 && msgId <= state.lastMessageId) continue;
-        if (msgId > state.lastMessageId) {
-          state.lastMessageId = msgId;
-        }
-        processIncomingChat(
-          msg.nickname || msg.username || msg.uniqueId || "Зритель",
-          msg.comment || "",
-          msg.avatar || msg.profilePictureUrl || "",
-          msgId
-        );
+      for (const item of data.messages || []) {
+        const id = Number(item.id) || 0;
+        if (id > 0 && id <= state.lastMessageId) continue;
+        if (id > state.lastMessageId) state.lastMessageId = id;
+        handleMessage(item.nickname || item.username || item.uniqueId || "Зритель", item.comment || "", item.avatar || "", id);
       }
     }
 
-    // Подключение к серверу через Socket.IO v4 (auth.serverOffset, reconnect, комнаты)
-    function connectSocketStream(username, roomId = "") {
+    function connectSocket() {
       if (window.location.protocol === "blob:" || typeof io === "undefined") return;
       if (state.socket) {
-        try { state.socket.disconnect(); } catch (e) {}
-        state.socket = null;
+        try {
+          state.socket.disconnect();
+        } catch (_) {}
       }
 
-      const serverUrl = resolveServerBase();
-      const socket = io(serverUrl, {
+      const socket = io(serverBase(), {
         transports: ["websocket", "polling"],
         reconnection: true,
         reconnectionDelay: 1500,
-        reconnectionDelayMax: 8000,
         auth: (cb) => {
           cb({
-            user: username || state.activeUsername || DEFAULT_USER,
-            room: roomId || state.activeRoomId || "",
+            user: state.username,
             serverOffset: state.lastMessageId
           });
         }
       });
       state.socket = socket;
 
-      const liveDot = document.getElementById("live-dot");
-      const socketBadge = document.getElementById("socket-badge");
+      const dot = document.getElementById("live-dot");
+      const badge = document.getElementById("socket-badge");
 
-      const handleIncomingSocketChat = (payload) => {
-        try {
-          console.log("[OVERLAY] SOCKET MESSAGE RECEIVED", payload);
-          const data = typeof payload === "string" ? JSON.parse(payload) : payload || {};
-          const msgId = Number(data.id) || 0;
-          if (msgId > 0 && msgId <= state.lastMessageId) return;
-          if (msgId > state.lastMessageId) {
-            state.lastMessageId = msgId;
-          }
-          processIncomingChat(
-            data.nickname || data.username || data.uniqueId || "Зритель",
-            data.comment || "",
-            data.avatar || data.profilePictureUrl || "",
-            msgId
-          );
-        } catch (e) {
-          console.error("[OVERLAY] SOCKET PARSE ERROR", e);
-        }
+      const onChat = (payload) => {
+        const d = typeof payload === "string" ? JSON.parse(payload) : payload || {};
+        const id = Number(d.id) || 0;
+        if (id > 0 && id <= state.lastMessageId) return;
+        if (id > state.lastMessageId) state.lastMessageId = id;
+        handleMessage(d.nickname || d.username || d.uniqueId || "Зритель", d.comment || d.text || "", d.avatar || "", id);
       };
 
       socket.on("connect", () => {
-        console.log("[OVERLAY] SOCKET.IO CONNECTED", socket.id, "recovered:", socket.recovered);
-        if (liveDot) {
-          liveDot.className = "w-2 h-2 rounded-full bg-emerald-400 inline-block";
+        if (dot) dot.className = "w-2 h-2 rounded-full bg-emerald-400 inline-block";
+        if (badge) {
+          badge.textContent = "IO OK";
+          badge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300";
         }
-        if (socketBadge) {
-          socketBadge.textContent = "IO OK";
-          socketBadge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300";
-        }
-        socket.emit("joinStream", { user: state.activeUsername, room: state.activeRoomId });
-        updateChat(state.activeUsername, state.activeRoomId).catch(() => {});
+        socket.emit("joinStream", { user: state.username });
+        syncHistory().catch(() => {});
       });
 
-      socket.on("chat", handleIncomingSocketChat);
-      socket.on("chat.message", handleIncomingSocketChat);
-      socket.on("chatMessage", handleIncomingSocketChat);
+      socket.on("chat", onChat);
+      socket.on("chat.message", onChat);
+      socket.on("chatMessage", onChat);
 
-      socket.on("game", (payload) => {
-        if (payload?.action === "next" && payload?.game?.round) {
-          startRound(Number(payload.game.round));
-        } else if (payload?.action === "reset") {
-          state.players.clear();
-          state.activeUsers.clear();
-          renderLeaderboard();
-          startRound(1);
-        }
-      });
-
-      socket.on("disconnect", (reason) => {
-        console.warn("[OVERLAY] SOCKET.IO DISCONNECTED", reason);
-        if (liveDot) {
-          liveDot.className = "w-2 h-2 rounded-full bg-amber-400 inline-block";
-        }
-        if (socketBadge) {
-          socketBadge.textContent = "RETRY";
-          socketBadge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300";
-        }
-      });
-
-      socket.on("connect_error", (error) => {
-        console.error("[OVERLAY] SOCKET.IO ERROR", error?.message || error);
-        if (liveDot) {
-          liveDot.className = "w-2 h-2 rounded-full bg-amber-400 inline-block";
-        }
-        if (socketBadge) {
-          socketBadge.textContent = "RETRY";
-          socketBadge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300";
+      socket.on("disconnect", () => {
+        if (dot) dot.className = "w-2 h-2 rounded-full bg-amber-400 inline-block";
+        if (badge) {
+          badge.textContent = "RETRY";
+          badge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300";
         }
       });
     }
 
     document.addEventListener("DOMContentLoaded", () => {
       const params = new URLSearchParams(window.location.search);
-      const user = (params.get("username") || params.get("user") || DEFAULT_USER)
+      state.username = (params.get("username") || params.get("user") || DEFAULT_USER)
         .replace(/^@/, "")
         .trim()
-        .toLowerCase();
-      const room = (params.get("room") || "").trim();
-      const isDemo = params.get("demo") === "1";
+        .toLowerCase() || DEFAULT_USER;
 
       if (params.get("transparent") === "1") {
         document.body.classList.add("transparent-bg");
@@ -790,94 +577,32 @@
       if (typeof BroadcastChannel !== "undefined") {
         try {
           const bc = new BroadcastChannel("fortixzp_flag_chat");
-          bc.onmessage = (event) => {
-            const payload = event?.data || {};
-            if (payload.type === "tiktok-chat" || payload.comment || payload.message) {
-              processIncomingChat(
-                payload.nickname || payload.username || payload.user || "Зритель",
-                payload.comment || payload.message || "",
-                payload.avatar || "",
-                payload.id || ""
-              );
+          bc.onmessage = (ev) => {
+            const p = ev?.data || {};
+            if (p.type === "tiktok-chat" || p.comment || p.message) {
+              handleMessage(p.nickname || p.username || p.user || "Зритель", p.comment || p.message || "", p.avatar || "", p.id || "");
             }
           };
-        } catch (e) {}
-      }
-
-      state.activeUsername = user || DEFAULT_USER;
-      state.activeRoomId = room;
-
-      // Приём сообщений из соседней вкладки стрима через BroadcastChannel
-      if (typeof BroadcastChannel !== "undefined") {
-        try {
-          const bc = new BroadcastChannel("fortixzp_flag_chat");
-          bc.onmessage = (event) => {
-            const payload = event?.data;
-            if (!payload || payload.type !== "tiktok-chat") return;
-            processIncomingChat(
-              payload.nickname || payload.username || "Зритель",
-              payload.comment || payload.message || "",
-              payload.avatar || "",
-              `bc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-            );
-          };
-        } catch (e) {
-          console.warn("[OVERLAY] BroadcastChannel недоступен:", e);
-        }
+        } catch (_) {}
       }
 
       startRound(1);
 
-      if (isDemo) {
-        const demoUsers = ["Артём", "София", "Максим", "Дарья"];
+      if (params.get("demo") === "1") {
+        const names = ["Артём", "София", "Максим", "Дарья"];
         let step = 0;
         setInterval(() => {
           if (state.phase !== "PLAYING" || !state.currentCountry) return;
-          const actor = demoUsers[step % demoUsers.length];
+          const actor = names[step % names.length];
           step += 1;
           const guess = step % 4 === 0 ? state.currentCountry.name : "Бразилия";
-          processIncomingChat(actor, guess, "", `demo-${Date.now()}-${step}`);
-        }, 2600);
+          handleMessage(actor, guess, "", `demo-${Date.now()}-${step}`);
+        }, 2500);
         return;
       }
 
-      if (window.location.protocol === "blob:") return;
-
-      fetch(resolveApiUrl("/api/connect"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: state.activeUsername })
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((info) => {
-          if (info && info.roomId) {
-            state.activeRoomId = info.roomId;
-          }
-          connectSocketStream(state.activeUsername, state.activeRoomId);
-        })
-        .catch(() => {
-          connectSocketStream(state.activeUsername, state.activeRoomId);
-        });
-
-      updateChat(state.activeUsername, state.activeRoomId).catch(() => {});
-
-      state.statusPollTimer = setInterval(() => {
-        fetch(resolveApiUrl(`/api/status?user=${encodeURIComponent(state.activeUsername)}`), {
-          cache: "no-store"
-        })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((st) => {
-            if (st && st.roomId && st.roomId !== state.activeRoomId) {
-              state.activeRoomId = st.roomId;
-              if (state.socket && state.socket.connected) {
-                state.socket.emit("joinStream", { user: state.activeUsername, room: state.activeRoomId });
-              } else {
-                connectSocketStream(state.activeUsername, state.activeRoomId);
-              }
-            }
-          })
-          .catch(() => {});
-      }, 5000);
+      connectSocket();
+      syncHistory().catch(() => {});
     });
   </script>
 </body>
