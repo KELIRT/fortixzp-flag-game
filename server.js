@@ -145,6 +145,16 @@ function pushRecentChat(userKey, data) {
 
   broadcastSocketEvent("chat", entry, userKey);
   broadcastSocketEvent("chat.message", entry, userKey);
+  broadcastSocketEvent("chatMessage", {
+    user: entry.nickname,
+    nickname: entry.nickname,
+    uniqueId: entry.uniqueId,
+    comment: entry.comment,
+    text: entry.comment,
+    id: entry.id,
+    avatar: entry.avatar,
+    ts: entry.ts
+  }, userKey);
   console.log(`💬 [chat #${id}] @${userKey} -> ${entry.nickname}: ${entry.comment} (Socket.IO клиентов: ${getSocketClientsCount()})`);
   return entry;
 }
