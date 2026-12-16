@@ -163,6 +163,7 @@ io.on("connection", (socket) => {
   }
 
   const clientOffset = Number(socket.handshake.auth?.serverOffset || socket.handshake.query?.lastEventId || 0) || 0;
+  console.log(`🔗 Socket.IO клиент подключился (${socket.id}) в комнату ${roomName}`);
 
   socket.emit("connected", {
     ok: true,
@@ -508,6 +509,7 @@ function ensureTikTokListener(username, presetRoomId = "") {
         connection.on(WebcastEvent.CHAT, (data) => {
           const comment = data?.comment || data?.message || "";
           if (!comment) return;
+          console.log(`📩 [TikTok LIVE] @${cleanUser} получил комментарий от ${data?.nickname || data?.uniqueId || "Зритель"}: "${comment}"`);
           pushRecentChat(cleanUser, {
             uniqueId: data?.uniqueId || data?.user?.uniqueId || "user",
             nickname: data?.nickname || data?.user?.nickname || data?.uniqueId || "Зритель",
