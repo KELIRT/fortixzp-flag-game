@@ -5,7 +5,8 @@ const { Server } = require("socket.io");
 
 const PORT = parseInt(process.env.PORT || "10000", 10);
 const DEFAULT_USERNAME = (process.env.TIKTOK_USERNAME || "fortixzp").replace(/^@/, "").trim();
-const DEFAULT_ROOM_ID = (process.env.ROOM_ID || "7719534990010157876").trim();
+// Не используем устаревший Room ID по умолчанию, если он явно не передан в Render Environment
+const DEFAULT_ROOM_ID = (process.env.ROOM_ID || "").trim();
 const DEFAULT_API_KEY = (process.env.EULER_API_KEY || process.env.TIKTOK_API_KEY || "").trim();
 const DEBUG_TOKEN = (process.env.DEBUG_TOKEN || "").trim();
 
@@ -325,6 +326,11 @@ async function resolveRoomIdByUsername(username) {
   try {
     const res = await fetch(`https://www.tiktok.com/@${encodeURIComponent(cleanUser)}/live`, { headers });
     const html = await res.text();
+    // Проверяем, действительно ли стрим идёт прямо сейчас (status === 2), а не просто вшит старый ID
+    const offlineMatch = html.match(/"status"\s*:\s*4/);
+    if (offlineMatch) {
+      return "";
+    }
     const patterns = [
       /"roomId"\s*:\s*"(\d{10,25})"/,
       /room_id=(\d{10,25})/,
@@ -345,6 +351,9 @@ async function resolveRoomIdByUsername(username) {
     const apiUrl = `https://webcast.tiktok.com/webcast/room/live_data/?room_id=&unique_id=${encodeURIComponent(cleanUser)}&aid=1988`;
     const apiRes = await fetch(apiUrl, { headers });
     const text = await apiRes.text();
+    if (/"status"\s*:\s*4/.test(text)) {
+      return "";
+    }
     const match = text.match(/"room_id"\s*:\s*"?(\d{10,25})"?/) || text.match(/"roomId"\s*:\s*"(\d{10,25})"/);
     if (match && match[1]) {
       return match[1];
@@ -454,9 +463,10 @@ function ensureTikTokListener(username, presetRoomId = "") {
     if (!targetRoomId) {
       roomState.isConnecting = false;
       roomState.connected = false;
-      roomState.lastError = `Не удалось получить Room ID по @${cleanUser} с сервера`;
-      recordError("resolveRoomId", roomState.lastError);
-      scheduleRetry(45000);
+      roomState.currentRoomId = "";
+      roomState.lastError = `Эфир @${cleanUser} сейчас не запущен (ожидание стрима...)`;
+      console.log(`⏳ ${roomState.lastError}`);
+      scheduleRetry(30000);
       return;
     }
 
@@ -468,7 +478,7 @@ function ensureTikTokListener(username, presetRoomId = "") {
         const options = {
           processInitialData: false,
           enableExtendedGiftInfo: false,
-          fetchRoomInfoOnConnect: false,
+          fetchRoomInfoOnConnect: true,
           webConfigOverrides: {
             DEFAULT_HTTP_CLIENT_PARAMS: {
               app_language: "ru-RU",
