@@ -1,6 +1,7 @@
 const path = require("path");
 const http = require("http");
 const express = require("express");
+const { Server } = require("socket.io");
 
 const PORT = parseInt(process.env.PORT || "10000", 10);
 const DEFAULT_USERNAME = (process.env.TIKTOK_USERNAME || "fortixzp").replace(/^@/, "").trim();
@@ -11,21 +12,32 @@ const DEBUG_TOKEN = (process.env.DEBUG_TOKEN || "").trim();
 const app = express();
 const server = http.createServer(app);
 
+// Инициализация Socket.IO v4 с восстановлением состояния при кратковременном разрыве связи
+const io = new Server(server, {
+  cors: {
+    origin: "*",
+    methods: ["GET", "POST"]
+  },
+  connectionStateRecovery: {
+    maxDisconnectionDuration: 2 * 60 * 1000,
+    skipMiddlewares: true
+  }
+});
+
 app.use(express.json());
 
 // Активные подключения к комнатам TikTok
 const activeRooms = new Map();
-// Очередь сообщений чата с монотонным уникальным ID
+// Очередь сообщений чата с монотонным уникальным ID (для догрузки при переподключении)
 const chatMessageQueue = [];
 let nextMessageId = 1;
-// Подписчики потока Server-Sent Events (SSE)
-const sseClients = new Set();
 // Учёт обработанных ID сообщений для защиты от повторного начисления очков
 const scoredMessageIds = new Set();
 // Room ID по умолчанию для текущего запуска
 let runtimeDefaultRoomId = DEFAULT_ROOM_ID;
 // Отметка времени последней авто-проверки комнаты
 let lastRoomCheckTs = 0;
+
 // Текущее состояние игры Flags Studio для GET /api/game
 const gameState = {
   username: DEFAULT_USERNAME,
@@ -40,11 +52,12 @@ const gameState = {
   leaderboard: [],
   updatedAt: Date.now()
 };
+
 // Метрики для диагностики доставки сообщений и ошибок
 const diagnostics = {
   startedAt: Date.now(),
   totalChatEventsReceived: 0,
-  totalSseDeliveries: 0,
+  totalSocketDeliveries: 0,
   lastChatReceivedAt: null,
   lastChatPreview: null,
   lastError: null,
@@ -78,18 +91,20 @@ process.on("unhandledRejection", (err) => {
   recordError("unhandledRejection", err);
 });
 
-function broadcastSseEvent(eventName, dataObj, eventId = null) {
-  const idPart = eventId !== null && eventId !== undefined ? `id: ${eventId}\n` : "";
-  const payload = `${idPart}event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`;
-  for (const client of Array.from(sseClients)) {
-    try {
-      client.res.write(payload);
-      if (eventName === "chat" || eventName === "chat.message") {
-        diagnostics.totalSseDeliveries += 1;
-      }
-    } catch (e) {
-      sseClients.delete(client);
-    }
+function getSocketClientsCount() {
+  return io.of("/").sockets.size;
+}
+
+// Рассылка события всем подключённым оверлеям или в конкретную комнату стримера через Socket.IO
+function broadcastSocketEvent(eventName, dataObj, userRoom = "") {
+  const connectedCount = getSocketClientsCount();
+  if (userRoom) {
+    io.to(`stream:${userRoom}`).to("stream:all").emit(eventName, dataObj);
+  } else {
+    io.emit(eventName, dataObj);
+  }
+  if (eventName === "chat" || eventName === "chat.message") {
+    diagnostics.totalSocketDeliveries += connectedCount;
   }
 }
 
@@ -123,11 +138,90 @@ function pushRecentChat(userKey, data) {
     chatMessageQueue.shift();
   }
 
-  broadcastSseEvent("chat", entry, id);
-  broadcastSseEvent("chat.message", entry, id);
-  console.log(`💬 [chat #${id}] @${userKey} -> ${entry.nickname}: ${entry.comment} (SSE клиентов: ${sseClients.size})`);
+  broadcastSocketEvent("chat", entry, userKey);
+  broadcastSocketEvent("chat.message", entry, userKey);
+  console.log(`💬 [chat #${id}] @${userKey} -> ${entry.nickname}: ${entry.comment} (Socket.IO клиентов: ${getSocketClientsCount()})`);
   return entry;
 }
+
+// Обработчик подключений Socket.IO v4
+io.on("connection", (socket) => {
+  const rawUser = String(socket.handshake.auth?.user || socket.handshake.query?.user || "")
+    .replace(/^@/, "")
+    .trim()
+    .toLowerCase();
+
+  const roomName = rawUser ? `stream:${rawUser}` : "stream:all";
+  socket.join(roomName);
+  if (!rawUser) {
+    socket.join("stream:all");
+  }
+
+  const clientOffset = Number(socket.handshake.auth?.serverOffset || socket.handshake.query?.lastEventId || 0) || 0;
+
+  socket.emit("connected", {
+    ok: true,
+    transport: "socket.io",
+    recovered: Boolean(socket.recovered),
+    socketId: socket.id,
+    room: roomName,
+    latestMessageId: nextMessageId - 1,
+    game: gameState
+  });
+
+  // Если встроенное восстановление не сработало, досылаем пропущенные сообщения по clientOffset
+  if (!socket.recovered) {
+    const missed = chatMessageQueue.filter((m) => {
+      if (clientOffset && m.id <= clientOffset) return false;
+      if (rawUser && m.user && m.user !== rawUser) return false;
+      return true;
+    });
+
+    for (const item of missed) {
+      socket.emit("chat", item);
+      diagnostics.totalSocketDeliveries += 1;
+    }
+  }
+
+  socket.on("joinStream", (payload = {}, ack) => {
+    const target = String(payload.user || "").replace(/^@/, "").trim().toLowerCase();
+    for (const r of socket.rooms) {
+      if (r.startsWith("stream:")) {
+        socket.leave(r);
+      }
+    }
+    const nextRoom = target ? `stream:${target}` : "stream:all";
+    socket.join(nextRoom);
+    if (typeof ack === "function") {
+      ack({ ok: true, room: nextRoom, latestMessageId: nextMessageId - 1 });
+    }
+  });
+
+  // Приём тестового/клиентского сообщения с подтверждением
+  socket.on("chat message", (payload, ack) => {
+    const data = typeof payload === "string" ? { comment: payload } : payload || {};
+    const targetUser = String(data.user || rawUser || DEFAULT_USERNAME).replace(/^@/, "").trim().toLowerCase();
+    const comment = String(data.comment || data.message || "").trim();
+    if (!comment) {
+      if (typeof ack === "function") ack({ ok: false, error: "Пустое сообщение" });
+      return;
+    }
+    const entry = pushRecentChat(targetUser, {
+      uniqueId: data.username || "SocketUser",
+      nickname: data.nickname || data.username || "SocketUser",
+      comment,
+      avatar: data.avatar || "",
+      source: "socket.io"
+    });
+    if (typeof ack === "function") {
+      ack({ ok: true, id: entry.id, message: entry });
+    }
+  });
+
+  socket.on("disconnect", (reason) => {
+    console.log(`🔌 Socket.IO клиент отключился (${socket.id}): ${reason}`);
+  });
+});
 
 function buildDiagnosticsReport() {
   const rooms = {};
@@ -146,8 +240,9 @@ function buildDiagnosticsReport() {
     }
   });
 
-  if (sseClients.size === 0) {
-    issues.push("Нет активных SSE-подключений к /api/events от оверлея.");
+  const socketClientsCount = getSocketClientsCount();
+  if (socketClientsCount === 0) {
+    issues.push("Нет активных Socket.IO подключений от оверлея.");
   }
 
   const secSinceLastChat = diagnostics.lastChatReceivedAt
@@ -166,8 +261,8 @@ function buildDiagnosticsReport() {
 
   return {
     status: issues.length === 0 ? "ok" : "warning",
-    transport: "sse",
-    sseClientsCount: sseClients.size,
+    transport: "socket.io",
+    socketClientsCount,
     defaultUser: DEFAULT_USERNAME,
     runtimeDefaultRoomId,
     game: gameState,
@@ -472,54 +567,6 @@ function ensureTikTokListener(username, presetRoomId = "") {
   connect();
 }
 
-app.get("/api/events", (req, res) => {
-  res.writeHead(200, {
-    "Content-Type": "text/event-stream; charset=utf-8",
-    "Cache-Control": "no-cache, no-transform",
-    "Connection": "keep-alive",
-    "X-Accel-Buffering": "no"
-  });
-
-  const userFilter = (req.query.user || req.query.username || "")
-    .replace(/^@/, "")
-    .trim()
-    .toLowerCase();
-
-  const headerLastId = req.headers["last-event-id"];
-  const queryLastId = req.query.lastEventId || req.query.after || "0";
-  const resumeAfterId = parseInt(String(headerLastId || queryLastId || "0"), 10) || 0;
-
-  const client = { res, userFilter };
-  sseClients.add(client);
-
-  res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, transport: "sse", latestMessageId: nextMessageId - 1 })}\n\n`);
-
-  const missed = chatMessageQueue.filter((m) => {
-    if (resumeAfterId && m.id <= resumeAfterId) return false;
-    if (userFilter && m.user && m.user !== userFilter) return false;
-    return true;
-  });
-
-  for (const item of missed) {
-    res.write(`id: ${item.id}\nevent: chat\ndata: ${JSON.stringify(item)}\n\n`);
-    diagnostics.totalSseDeliveries += 1;
-  }
-
-  const heartbeatTimer = setInterval(() => {
-    try {
-      res.write(`: heartbeat ${Date.now()}\n\n`);
-    } catch (e) {
-      clearInterval(heartbeatTimer);
-      sseClients.delete(client);
-    }
-  }, 15000);
-
-  req.on("close", () => {
-    clearInterval(heartbeatTimer);
-    sseClients.delete(client);
-  });
-});
-
 app.get("/api/chat/history", (req, res) => {
   const after = parseInt(req.query.after || req.query.since || "0", 10) || 0;
   const userFilter = (req.query.user || req.query.username || "")
@@ -575,7 +622,7 @@ app.post("/api/game/guess", (req, res) => {
     gameState.phase = "REVEAL";
     gameState.winner = { name: playerName, points };
     gameState.updatedAt = Date.now();
-    broadcastSseEvent("game", { game: gameState });
+    broadcastSocketEvent("game", { game: gameState });
   }
 
   return res.status(200).json({
@@ -593,7 +640,7 @@ app.post("/api/game/next", (req, res) => {
   gameState.winner = null;
   gameState.attempts = 0;
   gameState.updatedAt = Date.now();
-  broadcastSseEvent("game", { action: "next", game: gameState });
+  broadcastSocketEvent("game", { action: "next", game: gameState });
   return res.status(200).json({ ok: true, game: gameState });
 });
 
@@ -605,7 +652,7 @@ app.post("/api/game/reset", (req, res) => {
   gameState.winner = null;
   gameState.leaderboard = [];
   gameState.updatedAt = Date.now();
-  broadcastSseEvent("game", { action: "reset", game: gameState });
+  broadcastSocketEvent("game", { action: "reset", game: gameState });
   return res.status(200).json({ ok: true, game: gameState });
 });
 
@@ -633,8 +680,8 @@ app.get("/api/status", (req, res) => {
 
   res.status(200).json({
     ok: true,
-    transport: "sse",
-    sseClientsCount: sseClients.size,
+    transport: "socket.io",
+    socketClientsCount: getSocketClientsCount(),
     username: requestedUser,
     roomId: activeForUser?.roomId || runtimeDefaultRoomId || "",
     connected: Boolean(activeForUser?.connected),
@@ -778,7 +825,7 @@ app.post("/api/debug/push", (req, res) => {
     success: true,
     ok: true,
     id: queued.id,
-    sseClients: sseClients.size,
+    socketClients: getSocketClientsCount(),
     message: queued
   });
 });
@@ -828,9 +875,9 @@ app.get("/health", (req, res) => {
   const report = buildDiagnosticsReport();
   res.status(200).json({
     status: "ok",
-    transport: "sse",
+    transport: "socket.io",
     healthStatus: report.status,
-    sseClients: sseClients.size,
+    socketClients: getSocketClientsCount(),
     totalChatMessages: diagnostics.totalChatEventsReceived,
     defaultUser: DEFAULT_USERNAME,
     runtimeDefaultRoomId,
@@ -846,7 +893,7 @@ app.get("*", (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`🚀 Сервер запущен на порту ${PORT} (SSE поток /api/events, аккаунт: @${DEFAULT_USERNAME})`);
+  console.log(`🚀 Сервер запущен на порту ${PORT} (Socket.IO v4, аккаунт: @${DEFAULT_USERNAME})`);
   ensureTikTokListener(DEFAULT_USERNAME, runtimeDefaultRoomId);
 
   setInterval(() => {
