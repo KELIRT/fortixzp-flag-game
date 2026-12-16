@@ -382,16 +382,21 @@
       if (!container || !state.currentCountry) return;
 
       const word = state.currentCountry.name;
-      const elapsedRatio = 1 - state.timeLeft / Math.max(1, state.roundDuration);
-      const targetRevealCount =
-        state.phase === "REVEAL"
-          ? word.length
-          : Math.max(1, Math.min(word.length - 1, Math.floor(elapsedRatio * (word.length + 1))));
+      const elapsedSec = Math.max(0, state.roundDuration - state.timeLeft);
+      const elapsedRatio = elapsedSec / Math.max(1, state.roundDuration);
 
       const letterIndexes = [];
       for (let i = 0; i < word.length; i += 1) {
         if (word[i] !== " ") letterIndexes.push(i);
       }
+
+      // Открываем первую букву сразу, а затем добавляем буквы каждые ~10 сек или при каждой 3-й попытке
+      const attemptBonus = Math.floor(state.attempts / 3);
+      const timeBonus = Math.floor(elapsedRatio * (letterIndexes.length - 1));
+      const targetRevealCount =
+        state.phase === "REVEAL"
+          ? letterIndexes.length
+          : Math.max(1, Math.min(Math.max(1, letterIndexes.length - 1), 1 + timeBonus + attemptBonus));
 
       if (letterIndexes.length > 0 && !state.revealedIndices.has(letterIndexes[0])) {
         state.revealedIndices.add(letterIndexes[0]);
