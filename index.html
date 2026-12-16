@@ -390,8 +390,8 @@
         if (word[i] !== " ") letterIndexes.push(i);
       }
 
-      // Открываем первую букву сразу, а затем добавляем буквы каждые ~10 сек или при каждой 3-й попытке
-      const attemptBonus = Math.floor(state.attempts / 3);
+      // Плавное открытие букв: первая буква сразу, затем бонусы за время и за каждые 2 попытки зрителей
+      const attemptBonus = Math.floor(state.attempts / 2);
       const timeBonus = Math.floor(elapsedRatio * (letterIndexes.length - 1));
       const targetRevealCount =
         state.phase === "REVEAL"
