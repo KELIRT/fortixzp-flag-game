@@ -27,6 +27,10 @@
       overflow-x: hidden;
     }
 
+    body.transparent-bg {
+      background: transparent !important;
+    }
+
     .overlay-shell {
       width: 100%;
       max-width: 460px;
@@ -734,6 +738,7 @@
 
       socket.on("chat", handleIncomingSocketChat);
       socket.on("chat.message", handleIncomingSocketChat);
+      socket.on("chatMessage", handleIncomingSocketChat);
 
       socket.on("game", (payload) => {
         if (payload?.action === "next" && payload?.game?.round) {
@@ -778,8 +783,48 @@
       const room = (params.get("room") || "").trim();
       const isDemo = params.get("demo") === "1";
 
+      if (params.get("transparent") === "1") {
+        document.body.classList.add("transparent-bg");
+      }
+
+      if (typeof BroadcastChannel !== "undefined") {
+        try {
+          const bc = new BroadcastChannel("fortixzp_flag_chat");
+          bc.onmessage = (event) => {
+            const payload = event?.data || {};
+            if (payload.type === "tiktok-chat" || payload.comment || payload.message) {
+              processIncomingChat(
+                payload.nickname || payload.username || payload.user || "Зритель",
+                payload.comment || payload.message || "",
+                payload.avatar || "",
+                payload.id || ""
+              );
+            }
+          };
+        } catch (e) {}
+      }
+
       state.activeUsername = user || DEFAULT_USER;
       state.activeRoomId = room;
+
+      // Приём сообщений из соседней вкладки стрима через BroadcastChannel
+      if (typeof BroadcastChannel !== "undefined") {
+        try {
+          const bc = new BroadcastChannel("fortixzp_flag_chat");
+          bc.onmessage = (event) => {
+            const payload = event?.data;
+            if (!payload || payload.type !== "tiktok-chat") return;
+            processIncomingChat(
+              payload.nickname || payload.username || "Зритель",
+              payload.comment || payload.message || "",
+              payload.avatar || "",
+              `bc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+            );
+          };
+        } catch (e) {
+          console.warn("[OVERLAY] BroadcastChannel недоступен:", e);
+        }
+      }
 
       startRound(1);
 
