@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Угадай страну в чат — Flags Studio</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.socket.io/4.8.1/socket.io.min.js" crossorigin="anonymous"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
@@ -176,7 +177,7 @@
             Чат (<span id="chat-count">0</span>)
           </span>
           <div class="flex items-center gap-1.5">
-            <span id="sse-badge" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/10 text-pink-200/75">SSE...</span>
+            <span id="socket-badge" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/10 text-pink-200/75">IO...</span>
             <span id="live-dot" class="w-2 h-2 rounded-full bg-amber-400 inline-block"></span>
           </div>
         </div>
@@ -228,17 +229,21 @@
       activeRoomId: "",
       mainTimer: null,
       intermissionTimer: null,
-      sseSource: null,
+      socket: null,
       statusPollTimer: null
     };
 
-    function resolveApiUrl(path) {
-      const cleanPath = path.startsWith("/") ? path : `/${path}`;
+    function resolveServerBase() {
       const origin = window.location.origin;
       if (!origin || origin === "null" || window.location.protocol === "blob:" || window.location.protocol === "file:") {
-        return `${FALLBACK_SERVER}${cleanPath}`;
+        return FALLBACK_SERVER;
       }
-      return `${origin}${cleanPath}`;
+      return origin;
+    }
+
+    function resolveApiUrl(path) {
+      const cleanPath = path.startsWith("/") ? path : `/${path}`;
+      return `${resolveServerBase()}${cleanPath}`;
     }
 
     function normalizeText(str) {
@@ -458,7 +463,6 @@
       const attemptsEl = document.getElementById("attempts-display");
       const timerEl = document.getElementById("timer-display");
       const phaseEl = document.getElementById("phase-badge");
-      const flagEl = document.getElementById("flag-image");
       const pillEl = document.getElementById("country-answer-pill");
       const bannerEl = document.getElementById("winner-banner");
 
@@ -585,13 +589,13 @@
       }
 
       const liveDot = document.getElementById("live-dot");
-      const sseBadge = document.getElementById("sse-badge");
+      const socketBadge = document.getElementById("socket-badge");
       if (liveDot) {
         liveDot.className = "w-2 h-2 rounded-full bg-emerald-400 inline-block";
       }
-      if (sseBadge) {
-        sseBadge.textContent = "LIVE";
-        sseBadge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300";
+      if (socketBadge) {
+        socketBadge.textContent = "LIVE";
+        socketBadge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300";
       }
 
       state.activeUsers.add(playerKey);
@@ -661,75 +665,101 @@
       }
     }
 
-    function connectEventStream(username, roomId = "") {
-      if (window.location.protocol === "blob:" || typeof EventSource === "undefined") return;
-      if (state.sseSource) {
-        try { state.sseSource.close(); } catch (e) {}
-        state.sseSource = null;
+    // Подключение к серверу через Socket.IO v4 (auth.serverOffset, reconnect, комнаты)
+    function connectSocketStream(username, roomId = "") {
+      if (window.location.protocol === "blob:" || typeof io === "undefined") return;
+      if (state.socket) {
+        try { state.socket.disconnect(); } catch (e) {}
+        state.socket = null;
       }
 
-      const query = new URLSearchParams({
-        user: username || state.activeUsername || DEFAULT_USER,
-        lastEventId: String(state.lastMessageId)
+      const serverUrl = resolveServerBase();
+      const socket = io(serverUrl, {
+        transports: ["websocket", "polling"],
+        reconnection: true,
+        reconnectionDelay: 1500,
+        reconnectionDelayMax: 8000,
+        auth: (cb) => {
+          cb({
+            user: username || state.activeUsername || DEFAULT_USER,
+            room: roomId || state.activeRoomId || "",
+            serverOffset: state.lastMessageId
+          });
+        }
       });
-      if (roomId || state.activeRoomId) {
-        query.set("room", roomId || state.activeRoomId);
-      }
-
-      const streamUrl = resolveApiUrl(`/api/events?${query.toString()}`);
-      const es = new EventSource(streamUrl);
-      state.sseSource = es;
+      state.socket = socket;
 
       const liveDot = document.getElementById("live-dot");
-      const sseBadge = document.getElementById("sse-badge");
+      const socketBadge = document.getElementById("socket-badge");
 
-      const handleSsePayload = (event) => {
+      const handleIncomingSocketChat = (payload) => {
         try {
-          console.log("[OVERLAY] MESSAGE RECEIVED", event.data);
-          const payload = JSON.parse(event.data || "{}");
-          const msgId = Number(payload.id || event.lastEventId) || 0;
-          if (!msgId) return;
+          console.log("[OVERLAY] SOCKET MESSAGE RECEIVED", payload);
+          const data = typeof payload === "string" ? JSON.parse(payload) : payload || {};
+          const msgId = Number(data.id) || 0;
           if (msgId > 0 && msgId <= state.lastMessageId) return;
           if (msgId > state.lastMessageId) {
             state.lastMessageId = msgId;
           }
           processIncomingChat(
-            payload.nickname || payload.username || payload.uniqueId || "Зритель",
-            payload.comment || "",
-            payload.avatar || payload.profilePictureUrl || "",
+            data.nickname || data.username || data.uniqueId || "Зритель",
+            data.comment || "",
+            data.avatar || data.profilePictureUrl || "",
             msgId
           );
         } catch (e) {
-          console.error("[OVERLAY] SSE PARSE ERROR", e);
+          console.error("[OVERLAY] SOCKET PARSE ERROR", e);
         }
       };
 
-      es.onopen = () => {
-        console.log("[OVERLAY] SSE CONNECTED");
+      socket.on("connect", () => {
+        console.log("[OVERLAY] SOCKET.IO CONNECTED", socket.id, "recovered:", socket.recovered);
         if (liveDot) {
           liveDot.className = "w-2 h-2 rounded-full bg-emerald-400 inline-block";
         }
-        if (sseBadge) {
-          sseBadge.textContent = "SSE OK";
-          sseBadge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300";
+        if (socketBadge) {
+          socketBadge.textContent = "IO OK";
+          socketBadge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300";
         }
-        // При открытии или восстановлении потока добираем историю на случай пропущенных событий
+        socket.emit("joinStream", { user: state.activeUsername, room: state.activeRoomId });
         updateChat(state.activeUsername, state.activeRoomId).catch(() => {});
-      };
+      });
 
-      es.addEventListener("chat", handleSsePayload);
-      es.addEventListener("chat.message", handleSsePayload);
+      socket.on("chat", handleIncomingSocketChat);
+      socket.on("chat.message", handleIncomingSocketChat);
 
-      es.onerror = (error) => {
-        console.error("[OVERLAY] SSE ERROR", error);
+      socket.on("game", (payload) => {
+        if (payload?.action === "next" && payload?.game?.round) {
+          startRound(Number(payload.game.round));
+        } else if (payload?.action === "reset") {
+          state.players.clear();
+          state.activeUsers.clear();
+          renderLeaderboard();
+          startRound(1);
+        }
+      });
+
+      socket.on("disconnect", (reason) => {
+        console.warn("[OVERLAY] SOCKET.IO DISCONNECTED", reason);
         if (liveDot) {
           liveDot.className = "w-2 h-2 rounded-full bg-amber-400 inline-block";
         }
-        if (sseBadge) {
-          sseBadge.textContent = "RETRY";
-          sseBadge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300";
+        if (socketBadge) {
+          socketBadge.textContent = "RETRY";
+          socketBadge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300";
         }
-      };
+      });
+
+      socket.on("connect_error", (error) => {
+        console.error("[OVERLAY] SOCKET.IO ERROR", error?.message || error);
+        if (liveDot) {
+          liveDot.className = "w-2 h-2 rounded-full bg-amber-400 inline-block";
+        }
+        if (socketBadge) {
+          socketBadge.textContent = "RETRY";
+          socketBadge.className = "text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300";
+        }
+      });
     }
 
     document.addEventListener("DOMContentLoaded", () => {
@@ -771,10 +801,10 @@
           if (info && info.roomId) {
             state.activeRoomId = info.roomId;
           }
-          connectEventStream(state.activeUsername, state.activeRoomId);
+          connectSocketStream(state.activeUsername, state.activeRoomId);
         })
         .catch(() => {
-          connectEventStream(state.activeUsername, state.activeRoomId);
+          connectSocketStream(state.activeUsername, state.activeRoomId);
         });
 
       updateChat(state.activeUsername, state.activeRoomId).catch(() => {});
@@ -787,7 +817,11 @@
           .then((st) => {
             if (st && st.roomId && st.roomId !== state.activeRoomId) {
               state.activeRoomId = st.roomId;
-              connectEventStream(state.activeUsername, state.activeRoomId);
+              if (state.socket && state.socket.connected) {
+                state.socket.emit("joinStream", { user: state.activeUsername, room: state.activeRoomId });
+              } else {
+                connectSocketStream(state.activeUsername, state.activeRoomId);
+              }
             }
           })
           .catch(() => {});
