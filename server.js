@@ -7,7 +7,11 @@ const PORT = parseInt(process.env.PORT || "10000", 10);
 const DEFAULT_USERNAME = (process.env.TIKTOK_USERNAME || "fortixzp").replace(/^@/, "").trim();
 // Не используем устаревший Room ID по умолчанию, если он явно не передан в Render Environment
 const DEFAULT_ROOM_ID = (process.env.ROOM_ID || "").trim();
-const DEFAULT_API_KEY = (process.env.EULER_API_KEY || process.env.TIKTOK_API_KEY || "").trim();
+const DEFAULT_API_KEY = (
+  process.env.EULER_API_KEY ||
+  process.env.TIKTOK_API_KEY ||
+  "euler_TbKZbfJ4Ozi8eKnEPZ3blBstuhbcowU71ObkthVJ4fr"
+).trim();
 const DEBUG_TOKEN = (process.env.DEBUG_TOKEN || "").trim();
 
 const app = express();
@@ -490,6 +494,7 @@ function ensureTikTokListener(username, presetRoomId = "") {
 
         if (DEFAULT_API_KEY) {
           options.apiKey = DEFAULT_API_KEY;
+          options.signApiKey = DEFAULT_API_KEY;
         }
 
         if (roomState.connection) {
@@ -913,7 +918,7 @@ app.get("*", (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`🚀 Сервер запущен на порту ${PORT} (Socket.IO v4, аккаунт: @${DEFAULT_USERNAME})`);
+  console.log(`🚀 Сервер запущен на порту ${PORT} (Socket.IO v4, аккаунт: @${DEFAULT_USERNAME}, EulerKey: ${DEFAULT_API_KEY ? "активен" : "нет"})`);
   ensureTikTokListener(DEFAULT_USERNAME, runtimeDefaultRoomId);
 
   setInterval(() => {
