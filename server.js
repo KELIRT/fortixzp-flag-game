@@ -478,9 +478,10 @@ function ensureTikTokListener(username, presetRoomId = "") {
         const options = {
           processInitialData: false,
           enableExtendedGiftInfo: false,
-          fetchRoomInfoOnConnect: true,
+          fetchRoomInfoOnConnect: false,
           webConfigOverrides: {
             DEFAULT_HTTP_CLIENT_PARAMS: {
+              aid: 1988,
               app_language: "ru-RU",
               device_platform: "web_pc"
             }
@@ -541,7 +542,7 @@ function ensureTikTokListener(username, presetRoomId = "") {
         });
 
         connection
-          .connect(targetRoomId)
+          .connect(targetRoomId || undefined)
           .then((state) => {
             roomState.isConnecting = false;
             roomState.connected = true;
@@ -556,12 +557,21 @@ function ensureTikTokListener(username, presetRoomId = "") {
           .catch((err) => {
             roomState.isConnecting = false;
             roomState.connected = false;
-            roomState.lastError = err?.message || String(err || "Не удалось подключиться");
+            const errMsg = err?.message || String(err || "Не удалось подключиться");
+            roomState.lastError = errMsg;
             recordError("tiktok.connect", err);
+
+            // Если TikTok отклонил прямой roomId (400 Bad Request), сбрасываем кэш ID и переподключаемся быстро
+            if (errMsg.includes("400") || errMsg.includes("ERR_NON_2XX_3XX_RESPONSE")) {
+              roomState.currentRoomId = "";
+              runtimeDefaultRoomId = "";
+              scheduleRetry(15000);
+              return;
+            }
 
             const errStr = JSON.stringify(err || {});
             const retryMatch = errStr.match(/"retryAfter"\s*:\s*(\d+)/);
-            const suggestedWait = retryMatch ? Number(retryMatch[1]) + 5000 : 45000;
+            const suggestedWait = retryMatch ? Number(retryMatch[1]) + 5000 : 30000;
             scheduleRetry(suggestedWait);
           });
       })
