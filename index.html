@@ -624,6 +624,8 @@
           startIntermission({ name: playerName, points: speedBonus });
         } else {
           state.players.set(playerKey, existing);
+          // Обновляем плитки букв при каждой попытке игрока, чтобы подсказка реагировала на активность в чате
+          renderLetterTiles();
         }
       }
 
